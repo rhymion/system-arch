@@ -12,7 +12,13 @@ vi.mock('next-intl', () => ({
 }));
 
 const getStageConfig = vi.fn<(id: string) => Promise<StageConfig | null>>();
-vi.mock('@/lib/puzzle/actions', () => ({ getStageConfig: (id: string) => getStageConfig(id) }));
+const getAfterClearInfo = vi.fn();
+vi.mock('@/lib/puzzle/actions', () => ({
+  getStageConfig: (id: string) => getStageConfig(id),
+  getAfterClearInfo: (id: string) => getAfterClearInfo(id),
+  openStage: vi.fn(),
+}));
+vi.mock('@/i18n/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 // Stage 1-2: the user is pre-placed at (1,0); one web server and one database may be placed.
 const config = toStageConfig(DEMO_STAGES.find((s) => s.code === '1-2')!);
@@ -32,6 +38,7 @@ describe('BoardEditor', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getStageConfig.mockResolvedValue(config);
+    getAfterClearInfo.mockResolvedValue({ quiz: null, progress: null, nextStage: null });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -111,6 +118,8 @@ describe('BoardEditor', () => {
 
     expect(screen.getByText('PuzzleBoard:cleared')).toBeTruthy();
     expect(screen.getByText(/PuzzleBoard:successRate\{"rate":"100"\}/)).toBeTruthy();
+    // a clear leads on to the quiz and the next stage
+    expect(getAfterClearInfo).toHaveBeenCalledWith(config.stageId);
   });
 
   it('is read-only without onChange: no palette and no delete button', async () => {

@@ -165,8 +165,16 @@
     "notCleared": "まだ条件を満たしていません",
     "successRate": "成功率 {rate}%",
     "successRateAfterEvent": "障害が起きたあとの成功率 {rate}%",
-    "saveHint": "保存すると、この盤面が下書きとして残ります。",
-    "layoutTextHelp": "盤面の保存データです。上の盤面を操作すると書き換わり、ここを書き換えると盤面が描き直されます。"
+    "layoutTextHelp": "盤面の保存データです。上の盤面を操作すると書き換わり、ここを書き換えると盤面が描き直されます。",
+    "afterClearLoadFailed": "クイズと次のステージを読み込めませんでした。",
+    "saveToRecord": "この盤面を保存すると、クリアが記録されます。",
+    "recorded": "クリアを記録しました（ベスト：月額 {cost}円）。",
+    "quizTitle": "クイズ",
+    "quizCorrect": "正解！",
+    "quizWrong": "ざんねん。色のついた答えが正解です。",
+    "nextStage": "次のステージへ：{code} {title}",
+    "nextStageUnsaved": "先にこの盤面を保存してください。保存していない変更は残りません。",
+    "lastStage": "これが最後のステージです。おつかれさまでした！"
   },
   "ValidationMessages": {
     "boardLayoutMalformed": "盤面のデータが読み取れません。盤面データを空にして保存すると、ステージの最初の状態からやり直せます。",

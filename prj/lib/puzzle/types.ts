@@ -78,3 +78,19 @@ export type StageConfig = {
   events: StageEventInfo[];
   goals: StageGoalInfo[];
 };
+
+export type QuizInfo = {
+  question: string;
+  explanation: string | null;
+  choices: { id: string; text: string; correct: boolean }[];
+};
+
+/** What follows a clear (requirements §4-6, §4-7), for the caller (lib/puzzle/after_clear.ts). */
+export type AfterClearInfo = {
+  /** null: the stage has no quiz, or the caller may not read quizzes. */
+  quiz: QuizInfo | null;
+  /** The caller's own record of the stage; null when there is none (or it may not be read). */
+  progress: { clearedAt: string | null; bestCost: number | null } | null;
+  /** The next published stage in (chapter.sort_order, stage.sort_order) order, or null. */
+  nextStage: { id: string; code: string; title: string } | null;
+};

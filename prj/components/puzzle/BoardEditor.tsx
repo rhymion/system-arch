@@ -2,8 +2,9 @@
 
 // The board of a user_draft: shows the stage's task, lets the player place parts and connect
 // them by tapping only (requirements §8), checks the placement rules as they go, and runs the
-// simulation with a playback (requirements §4, §7). Read-only when `onChange` is not given
-// (the view page): the board and the "実行" button only.
+// simulation with a playback (requirements §4, §7). After a clear, ClearPanel asks the stage's
+// quiz and leads to the next stage. Read-only when `onChange` is not given (the view page): the
+// board and the "実行" button only.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -13,6 +14,7 @@ import AppChip from '@/components/ui/AppChip';
 import AppStack from '@/components/ui/AppStack';
 import AppText from '@/components/ui/AppText';
 import BoardSvg from './BoardSvg';
+import ClearPanel from './ClearPanel';
 import { getStageConfig } from '@/lib/puzzle/actions';
 import {
   addEdge, addNode, monthlyCost, nextNodeKey, nodeAt, parseLayout, removeEdge, removeNode, serializeLayout,
@@ -323,9 +325,9 @@ export default function BoardEditor({ value, onChange }: BoardEditorProps) {
               {result.goals.map((g, i) => (g.ok ? null : <li key={i}>{t('goalMissed', { goal: goalText(config.goals[i]) })}</li>))}
             </ul>
           ) : null}
-          {editable && result.cleared ? <AppText variant="caption">{t('saveHint')}</AppText> : null}
         </AppAlert>
       ) : null}
+      {result && finished && result.cleared ? <ClearPanel stageId={config.stageId} editable={editable} /> : null}
     </AppStack>
   );
 }

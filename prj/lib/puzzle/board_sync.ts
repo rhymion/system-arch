@@ -12,7 +12,7 @@ import { EMPTY_LAYOUT, parseLayout, serializeLayout } from './layout';
 import { loadStageConfig } from './stage_config';
 import type { Layout } from './types';
 
-type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
+export type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 /**
  * Make the draft's board match its layout.
@@ -56,7 +56,16 @@ export async function syncDraftBoard(tx: Tx, draftId: string, { createBoard }: {
   }
   if (!boardId) return;
 
-  // Replace the board's contents. Edges go with their nodes (onDelete: Cascade).
+  await writeBoardContents(tx, boardId, layout, { creatorId: draft.creator_id, updaterId: draft.updater_id });
+}
+
+/** Replace a board's nodes and edges with the layout's. Edges go with their nodes (onDelete: Cascade). */
+export async function writeBoardContents(
+  tx: Tx,
+  boardId: string,
+  layout: Layout,
+  { creatorId, updaterId }: { creatorId: string; updaterId: string },
+): Promise<void> {
   await tx.board_node.deleteMany({ where: { board_id: boardId } });
   const nodeIds = new Map<string, string>();
   for (const n of layout.nodes) {
@@ -68,23 +77,22 @@ export async function syncDraftBoard(tx: Tx, draftId: string, { createBoard }: {
         col: n.col,
         row: n.row,
         locked: n.locked ?? false,
-        creator_id: draft.creator_id,
-        updater_id: draft.updater_id,
+        creator_id: creatorId,
+        updater_id: updaterId,
       },
     });
     nodeIds.set(n.key, node.id);
   }
-  if (layout.edges.length) {
+  const edges = layout.edges.filter((e) => nodeIds.has(e.from) && nodeIds.has(e.to));
+  if (edges.length) {
     await tx.board_edge.createMany({
-      data: layout.edges
-        .filter((e) => nodeIds.has(e.from) && nodeIds.has(e.to))
-        .map((e) => ({
-          board_id: boardId!,
-          from_node_id: nodeIds.get(e.from)!,
-          to_node_id: nodeIds.get(e.to)!,
-          creator_id: draft.creator_id,
-          updater_id: draft.updater_id,
-        })),
+      data: edges.map((e) => ({
+        board_id: boardId,
+        from_node_id: nodeIds.get(e.from)!,
+        to_node_id: nodeIds.get(e.to)!,
+        creator_id: creatorId,
+        updater_id: updaterId,
+      })),
     });
   }
 }
