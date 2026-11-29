@@ -1,0 +1,1931 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// Corresponding Prisma version: 7
+// Corresponding JSON schema version: 2.0
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../app/generated/prisma"
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================
+// Common models
+// ============================================================
+
+// Tenant — deployment-level partition (one SaaS customer = one tenant).
+// See docs/multi-tenancy.md for the broader design.
+//
+// `creator_id` / `updater_id` are nullable because the bootstrap "default"
+// tenant created by scripts/seed-its.ts and the 1.5 migration script
+// exists before any user does. Normal admin-created tenants always
+// carry both ids.
+model tenant {
+  id         String   @id @default(cuid())
+  name       String
+  slug       String   @unique
+  // 'active' = sign-ins permitted; 'suspended' = sign-ins rejected by the
+  // signIn callback (wired in ticket 1.4). Stored as a string for forward
+  // compatibility with additional states ('archived', etc.).
+  status     String   @default("active")
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  creator_id String?
+  creator    user?    @relation("TenantCreator", fields: [creator_id], references: [id])
+  updater_id String?
+  updater    user?    @relation("TenantUpdater", fields: [updater_id], references: [id])
+  users      user[]   @relation("UserTenant")
+
+  @@index([creator_id])
+  @@index([updater_id])
+}
+
+model user {
+  id                        String              @id @default(cuid())
+  name                      String
+  email                     String              @unique
+  password                  String?
+  // SHA-256 (lowercase hex) of the account's API key. The key itself is never
+  // stored: it is shown once when issued (lib/setting/api-key-actions.ts) and
+  // authenticateApiKey() looks the row up by the hash of the presented key.
+  api_key_hash              String?
+  // When the current key was issued; null while no key is set.
+  api_key_issued_at         DateTime?
+  // Stage 2 of the AI-agent-integration design (app-generator-project-docs
+  // planning/ai-agent-integration-design.md): optional expiry for any
+  // account's API key, human or agent -- no separate agent principal type.
+  // null preserves today's never-expires behavior for every existing key.
+  // Checked in lib/api-auth.ts's authenticateApiKey(); not yet exposed via
+  // any UI/API setter (out of this stage's scope -- see that design doc's
+  // Stage 2 section).
+  api_key_expires_at        DateTime?
+  // Opt-in master switch for email notifications -- container only for
+  // now, no sending mechanism exists yet. Defaults to false: an unrelated
+  // user must actively opt in, never be opted in by default. A future
+  // per-category preference (e.g. "receive X but not Y") can be added as
+  // a separate table without touching this column -- this one stays the
+  // top-level on/off switch a per-category table would still have to
+  // respect.
+  email_notifications_enabled Boolean           @default(false)
+  // Direct-attachment FK (cmd_793): the user's own uploaded avatar.
+  // Nullable/SetNull, matching every other optional direct-attachment FK on
+  // this page (docs/knowledge/schema-yaml-configuration.md "Direct
+  // Attachment FK") -- no longer populated from an OAuth provider's profile
+  // image (see lib/auth/create-user.ts).
+  image_id                  String?             @unique
+  image                     attachment?         @relation("UserImage", fields: [image_id], references: [id], onDelete: SetNull)
+  emailVerified             DateTime?
+  // 1.2: every user belongs to exactly one tenant. The `@default("default")`
+  // matches the bootstrap tenant id seeded by scripts/seed-its.ts and the
+  // 1.5 backfill migration, so write paths that pre-date the generator
+  // updates in Phase 3 keep working until they thread `tenant_id` through
+  // explicitly. onDelete: Restrict — accidental tenant deletion must not
+  // cascade to users.
+  tenant_id                 String              @default("default")
+  tenant                    tenant              @relation("UserTenant", fields: [tenant_id], references: [id], onDelete: Restrict)
+  // MFA / TOTP (S5). `mfa_secret` is AES-256-GCM ciphertext produced by
+  // lib/mfa/crypto.ts; `mfa_enabled` only flips true after a successful
+  // first-code verification. `mfa_recovery_codes` is the back-relation
+  // for the single-use codes.
+  mfa_secret                String?
+  mfa_enabled               Boolean             @default(false)
+  mfa_recovery_codes        mfa_recovery_code[]
+  // Bumped whenever MFA is enabled (lib/mfa/enrollment.ts completeEnrollment).
+  // auth.ts's jwt() callback snapshots this into the JWT at sign-in and
+  // re-compares it on every subsequent request; a mismatch re-arms
+  // mfa_pending so an already-active session can't outlive a later MFA
+  // enable for up to JWT_MAX_AGE (cmd_527, docs/knowledge/authentication.md).
+  mfa_token_version          Int                 @default(0)
+  // Last TOTP time step accepted for this user; a code from that step or an earlier one is refused (replay).
+  mfa_last_totp_step         Int?
+  accounts                  Account[]
+  sessions                  Session[]
+  created_at                DateTime            @default(now()) @db.Timestamptz(0)
+  updated_at                DateTime            @updatedAt @db.Timestamptz(0)
+  creator_id                String
+  creator                   user                @relation("UserCreator", fields: [creator_id], references: [id])
+  updater_id                String
+  updater                   user                @relation("UserUpdater", fields: [updater_id], references: [id])
+  roles                     role[]              @relation("UserRoles")
+  shift_templates           shift_template[]    @relation("ShiftTemplateUser")
+  shifts                    shift[]             @relation("ShiftUser")
+  organizations             organization[]      @relation("UserOrganizations")
+  sales_orders              sales_order[]           @relation("Buyer")
+  created_db_tables         db_table[]          @relation("DbTableCreator")
+  updated_db_tables         db_table[]          @relation("DbTableUpdater")
+  created_xxxxx_xxxxxs      xxxxx_xxxxx[]       @relation("XxxxxXxxxxCreator")
+  updated_xxxxx_xxxxxs      xxxxx_xxxxx[]       @relation("XxxxxXxxxxUpdater")
+  created_parent1s          parent1[]           @relation("Parent1Creator")
+  updated_parent1s          parent1[]           @relation("Parent1Updater")
+  created_permissions       permission[]        @relation("PermissionCreator")
+  updated_permissions       permission[]        @relation("PermissionUpdater")
+  created_procedures        procedure[]         @relation("ProcedureCreator")
+  updated_procedures        procedure[]         @relation("ProcedureUpdater")
+  assigned_procedures       procedure[]         @relation("ProcedureAssignee")
+  created_roles             role[]              @relation("RoleCreator")
+  updated_roles             role[]              @relation("RoleUpdater")
+  created_organizations     organization[]      @relation("OrganizationCreator")
+  updated_organizations     organization[]      @relation("OrganizationUpdater")
+  created_users             user[]              @relation("UserCreator")
+  updated_users             user[]              @relation("UserUpdater")
+  created_resources         resource[]          @relation("ResourceCreator")
+  updated_resources         resource[]          @relation("ResourceUpdater")
+  created_bookings          booking[]           @relation("BookingCreator")
+  updated_bookings          booking[]           @relation("BookingUpdater")
+  created_shift_templates   shift_template[]    @relation("ShiftTemplateCreator")
+  updated_shift_templates   shift_template[]    @relation("ShiftTemplateUpdater")
+  created_shifts            shift[]             @relation("ShiftCreator")
+  updated_shifts            shift[]             @relation("ShiftUpdater")
+  created_products          product[]           @relation("ProductCreator")
+  updated_products          product[]           @relation("ProductUpdater")
+  created_inventories       inventory[]         @relation("InventoryCreator")
+  updated_inventories       inventory[]         @relation("InventoryUpdater")
+  created_by_inventory_transactions inventory_transaction[] @relation("InventoryTransactionCreatedBy")
+  created_inventory_transactions inventory_transaction[] @relation("InventoryTransactionCreator")
+  updated_inventory_transactions inventory_transaction[] @relation("InventoryTransactionUpdater")
+  created_sales_orders          sales_order[]           @relation("SalesOrderCreator")
+  updated_sales_orders          sales_order[]           @relation("SalesOrderUpdater")
+  created_sales_order_lines     sales_order_line[]      @relation("SalesOrderLineCreator")
+  updated_sales_order_lines     sales_order_line[]      @relation("SalesOrderLineUpdater")
+  created_comments          comment[]           @relation("CommentCreator")
+  reactions                 reaction[]          @relation("ReactionUser")
+  mobile_sessions           mobile_session[]    @relation("UserMobileSessions")
+  web_sessions              web_session[]       @relation("UserWebSessions")
+  created_notes             note[]              @relation("NoteCreator")
+  updated_notes             note[]              @relation("NoteUpdater")
+  leave_requests            leave_request[]     @relation("LeaveRequestUser")
+  created_leave_requests    leave_request[]     @relation("LeaveRequestCreator")
+  updated_leave_requests    leave_request[]     @relation("LeaveRequestUpdater")
+  assigned_leave_requests   leave_request[]     @relation("LeaveRequestAssignee")
+  created_approval_flows    approval_flow[]     @relation("ApprovalFlowCreator")
+  updated_approval_flows    approval_flow[]     @relation("ApprovalFlowUpdater")
+  created_approval_historys approval_history[]  @relation("ApprovalHistoryCreator")
+  created_approvables       approvable[]        @relation("ApprovableCreator")
+  created_dashboards        dashboard[]         @relation("DashboardCreator")
+  updated_dashboards        dashboard[]         @relation("DashboardUpdater")
+  created_tenants               tenant[]            @relation("TenantCreator")
+  updated_tenants               tenant[]            @relation("TenantUpdater")
+  created_supply_pools          supply_pool[]       @relation("SupplyPoolCreator")
+  updated_supply_pools          supply_pool[]       @relation("SupplyPoolUpdater")
+  created_supply_requests       supply_request[]    @relation("SupplyRequestCreator")
+  updated_supply_requests       supply_request[]    @relation("SupplyRequestUpdater")
+  created_room_types            room_type[]         @relation("RoomTypeCreator")
+  updated_room_types            room_type[]         @relation("RoomTypeUpdater")
+  created_locations              location[]         @relation("LocationCreator")
+  updated_locations              location[]         @relation("LocationUpdater")
+  created_rooms                 room[]              @relation("RoomCreator")
+  updated_rooms                 room[]              @relation("RoomUpdater")
+  created_room_reservations             room_reservation[]         @relation("RoomReservationCreator")
+  updated_room_reservations             room_reservation[]         @relation("RoomReservationUpdater")
+  created_assets                 asset[]              @relation("AssetCreator")
+  updated_assets                 asset[]              @relation("AssetUpdater")
+  created_spare_parts            spare_part[]         @relation("SparePartCreator")
+  updated_spare_parts            spare_part[]         @relation("SparePartUpdater")
+  created_maintenance_tickets    maintenance_ticket[]  @relation("MaintenanceTicketCreator")
+  updated_maintenance_tickets    maintenance_ticket[]  @relation("MaintenanceTicketUpdater")
+  created_approval_edit_terminal_tests  approval_edit_terminal_test[] @relation("ApprovalEditTerminalTestCreator")
+  updated_approval_edit_terminal_tests  approval_edit_terminal_test[] @relation("ApprovalEditTerminalTestUpdater")
+  created_purchase_orders                purchase_order[]      @relation("PurchaseOrderCreator")
+  updated_purchase_orders                purchase_order[]      @relation("PurchaseOrderUpdater")
+  created_asns                           asn[]                 @relation("AsnCreator")
+  updated_asns                           asn[]                 @relation("AsnUpdater")
+  created_goods_receipts                 goods_receipt[]       @relation("GoodsReceiptCreator")
+  updated_goods_receipts                 goods_receipt[]       @relation("GoodsReceiptUpdater")
+  created_goods_receipt_lines            goods_receipt_line[]  @relation("GoodsReceiptLineCreator")
+  updated_goods_receipt_lines            goods_receipt_line[]  @relation("GoodsReceiptLineUpdater")
+  assigned_goods_receipt_lines           goods_receipt_line[]  @relation("GoodsReceiptLineAssignee")
+  created_inventory_movements           inventory_movement[]       @relation("InventoryMovementCreator")
+  updated_inventory_movements           inventory_movement[]       @relation("InventoryMovementUpdater")
+  created_inventory_adjustments         inventory_adjustment[]     @relation("InventoryAdjustmentCreator")
+  updated_inventory_adjustments         inventory_adjustment[]     @relation("InventoryAdjustmentUpdater")
+  audit_logs                audit_log[]
+  idempotency_keys          idempotency_key[]
+  anonymized_at             DateTime?            // Timestamp when PII was scrubbed (GDPR anonymization)
+  invalidated_at            DateTime?
+  notifications             notification[]       @relation("NotificationUser")
+  created_app_settings      app_setting[]        @relation("AppSettingCreator")
+  updated_app_settings      app_setting[]        @relation("AppSettingUpdater")
+
+  @@index([api_key_hash])
+  @@index([creator_id])
+  @@index([tenant_id])
+  @@index([updater_id])
+  @@index([name])
+  uploaded_attachments attachment[] @relation("AttachmentUploader")
+}
+
+model role {
+  id                       String          @id @default(cuid())
+  name                     String
+  description              String?
+  created_at               DateTime        @default(now()) @db.Timestamptz(0)
+  updated_at               DateTime        @updatedAt @db.Timestamptz(0)
+  creator_id               String
+  creator                  user            @relation("RoleCreator", fields: [creator_id], references: [id])
+  updater_id               String
+  updater                  user            @relation("RoleUpdater", fields: [updater_id], references: [id])
+  users                    user[]          @relation("UserRoles")
+  permissions              permission[]
+  requestor_approval_flows approval_flow[] @relation("ApprovalFlowRequestorRole")
+  approver_approval_flows  approval_flow[] @relation("ApprovalFlowApproverRole")
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([description])
+  @@index([name])
+}
+
+model organization {
+  id          String     @id @default(cuid())
+  name        String
+  description String?
+  created_at  DateTime   @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime   @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user       @relation("OrganizationCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user       @relation("OrganizationUpdater", fields: [updater_id], references: [id])
+  users       user[]     @relation("UserOrganizations")
+  parent1s    parent1[]
+  resources   resource[]
+  notes       note[]
+  maintenance_tickets maintenance_ticket[]
+  // Reverse side of app_setting's `@@unique([organization_id])` FK (issue #681):
+  // singular/optional, not an array -- the unique constraint caps this at
+  // 0-or-1 rows per organization, and Prisma's own 1:1 relation syntax
+  // requires the non-FK side to be `Model?`, not `Model[]`, for the client
+  // type to reflect that real cardinality instead of a misleading array.
+  app_setting app_setting?
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([description])
+  @@index([name])
+}
+
+// Per-organization business date override -- container only for now: no
+// read function, admin UI, scheduled-task wiring, or audit-log extension
+// exist yet, only this model. `organization_id` is nullable: a row with
+// `organization_id = NULL` is the tenant-wide default, used by any data
+// that has no organization, or whose organization has no `app_setting`
+// row of its own.
+// `@@unique([organization_id])` below covers "at most one row per org" (a
+// plain unique constraint works fine for actual non-null values).
+//
+// "At most one default row" (organization_id IS NULL) is a SEPARATE
+// invariant that cannot be expressed in this schema file at all, in two
+// stages that were each verified empirically against a real Postgres 18
+// test database rather than assumed:
+//   1. Prisma 7.10's `partialIndexes` preview feature does add a `where:`
+//      argument to `@@unique`/`@@index` (undocumented as of this writing --
+//      found by probing the schema validator's own error messages, not
+//      from any changelog). But `@@unique([organization_id], where: {
+//      organization_id: null })` still failed empirically: it lowers to
+//      plain `CREATE UNIQUE INDEX ... ON app_setting(organization_id)
+//      WHERE organization_id IS NULL`, and Postgres's default behavior
+//      treats every NULL as distinct from every other NULL even inside a
+//      partial index, so two organization_id-IS-NULL rows inserted
+//      through it were both accepted, not rejected -- disproving the
+//      constraint despite the schema looking correct. Prisma has no
+//      `nulls: NotDistinct` argument (confirmed: "No such argument" from
+//      the validator) to opt into Postgres 15+'s NULLS NOT DISTINCT
+//      behavior, so this cannot be fixed from inside the schema DSL.
+//   2. The actual fix -- a unique index on a constant expression, filtered
+//      by the same predicate, so the indexed value is a real (non-null)
+//      literal that Postgres compares by ordinary equality instead of by
+//      NULL identity -- has no representation in Prisma's schema DSL at
+//      all (`@@unique`'s field list only accepts model fields, not
+//      expressions), so it must be raw SQL:
+//        CREATE UNIQUE INDEX app_setting_default_row_unique
+//          ON app_setting ((true)) WHERE organization_id IS NULL;
+//      Verified against a real Postgres 18 container: a first
+//      organization_id-IS-NULL insert succeeds, a second is rejected with
+//      "duplicate key value violates unique constraint ... Key
+//      ((true))=(t) already exists"; a plain `db push` re-run afterwards
+//      left this raw index untouched (not dropped as drift) since
+//      Prisma's diff only pushes forward what schema.prisma declares.
+// This index is deliberately NOT included in this task's own migration --
+// see docs/knowledge/appendix/business-date-container.md for the full SQL
+// and when it is meant to be applied.
+// `creator_id`/`updater_id` stay NOT NULL, matching every other audited
+// common model in this schema (tenant/user/role/organization/permission/
+// approval_flow/dashboard all pair a required creator_id with a required
+// updater_id): a future default row's creator_id/updater_id must be the
+// pre-existing "Scheduled Task System" actor (SCHEDULED_TASK_ACTOR_EMAIL,
+// lib/scheduled-tasks/system-actor.ts), the same way scripts/seed-
+// baseline.ts already resolves an actor for every other seeded row, not a
+// null value.
+// `organization_id` (not `org_id`) follows this schema's own FK naming
+// convention (docs/knowledge/prisma-schema-conventions.md §3: every
+// x-relationship FK field needs a matching `<name>_id` column paired with
+// a `<name>` relation field derived by stripping the `_id` suffix) and is
+// the literal column name code_generator/validate.py's
+// `_REQUIRED_INDEX_COLUMNS` requires an index on.
+model app_setting {
+  id            String        @id @default(cuid())
+  organization_id String?
+  organization  organization? @relation(fields: [organization_id], references: [id])
+  business_date String?
+  is_pinned     Boolean       @default(false)
+  timezone      Timezone      @default(utc)
+  // Scheduled-task operations (NULL = built-in default; see lib/scheduled-tasks/admin-view.ts):
+  // minutes a `running` record may stay open before the admin page calls it stuck, and
+  // minutes between predecessor rechecks for a task waiting on one.
+  scheduled_task_stuck_after_minutes Int?
+  scheduled_task_recheck_minutes     Int?
+  created_at    DateTime      @default(now()) @db.Timestamptz(0)
+  updated_at    DateTime      @updatedAt @db.Timestamptz(0)
+  creator_id    String
+  creator       user          @relation("AppSettingCreator", fields: [creator_id], references: [id])
+  updater_id    String
+  updater       user          @relation("AppSettingUpdater", fields: [updater_id], references: [id])
+
+  @@unique([organization_id])
+  @@index([organization_id])
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([timezone])
+  @@index([business_date])
+  @@index([is_pinned])
+}
+
+enum Timezone {
+  pacific_pago_pago
+  pacific_honolulu
+  pacific_marquesas
+  america_anchorage
+  america_los_angeles
+  america_denver
+  america_chicago
+  america_mexico_city
+  america_new_york
+  america_toronto
+  america_bogota
+  america_caracas
+  america_st_johns
+  america_sao_paulo
+  america_nuuk
+  atlantic_azores
+  utc
+  europe_london
+  europe_madrid
+  europe_paris
+  europe_berlin
+  europe_rome
+  africa_lagos
+  africa_cairo
+  africa_johannesburg
+  asia_jerusalem
+  europe_istanbul
+  europe_moscow
+  asia_tehran
+  asia_dubai
+  asia_kabul
+  asia_karachi
+  asia_kolkata
+  asia_kathmandu
+  asia_dhaka
+  asia_yangon
+  asia_bangkok
+  asia_jakarta
+  asia_shanghai
+  asia_hong_kong
+  asia_singapore
+  asia_manila
+  australia_perth
+  australia_eucla
+  asia_seoul
+  asia_tokyo
+  australia_adelaide
+  australia_sydney
+  australia_lord_howe
+  pacific_noumea
+  pacific_auckland
+  pacific_chatham
+  pacific_apia
+  pacific_kiritimati
+}
+
+model permission {
+  id         String   @id @default(cuid())
+  name       String
+  role_id    String?
+  role       role?    @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  create     Boolean
+  read       Boolean
+  update     Boolean
+  delete     Boolean
+  import     Boolean @default(false)
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  creator_id String
+  creator    user     @relation("PermissionCreator", fields: [creator_id], references: [id])
+  updater_id String
+  updater    user     @relation("PermissionUpdater", fields: [updater_id], references: [id])
+
+  @@unique([name, role_id])
+  @@index([creator_id])
+  @@index([role_id])
+  @@index([updater_id])
+  @@index([name])
+}
+
+model approvable {
+  id                String             @id @default(cuid())
+  creator_id        String?
+  creator           user?              @relation("ApprovableCreator", fields: [creator_id], references: [id])
+  approval_requests approval_request[]
+  leave_request     leave_request?
+  sales_order_line   sales_order_line?
+  goods_receipt_line     goods_receipt_line?
+  inventory_movement   inventory_movement?
+  inventory_adjustment inventory_adjustment?
+  maintenance_ticket   maintenance_ticket?
+  approval_edit_terminal_test approval_edit_terminal_test?
+  approved_at       DateTime?          @db.Timestamptz(0)
+  rejection_reason  String?
+
+  @@index([creator_id])
+}
+
+model approval_flow {
+  id                String             @id @default(cuid())
+  entity_name       String
+  requestor_role_id String?
+  requestor_role    role?              @relation("ApprovalFlowRequestorRole", fields: [requestor_role_id], references: [id])
+  approver_role_id  String
+  approver_role     role               @relation("ApprovalFlowApproverRole", fields: [approver_role_id], references: [id])
+  approval_requests approval_request[]
+  preceded_by       approval_flow[]    @relation("ApprovalFlowOrder")
+  followed_by       approval_flow[]    @relation("ApprovalFlowOrder")
+  created_at        DateTime           @default(now()) @db.Timestamptz(0)
+  updated_at        DateTime           @updatedAt @db.Timestamptz(0)
+  creator_id        String
+  creator           user               @relation("ApprovalFlowCreator", fields: [creator_id], references: [id])
+  updater_id        String
+  updater           user               @relation("ApprovalFlowUpdater", fields: [updater_id], references: [id])
+
+  @@unique([entity_name, approver_role_id])
+  @@index([creator_id])
+  @@index([approver_role_id])
+  @@index([requestor_role_id])
+  @@index([updater_id])
+  @@index([entity_name])
+}
+
+enum ApprovalRequestStatus {
+  pending
+  approved
+  rejected
+  terminal_rejected
+  withdrawn
+  // cmd_963 (app-generator): split invalidates the parent's current round
+  // instead of deleting its approval_request rows. canSubmitForApproval
+  // treats a round containing this status as permanently closed, same as
+  // terminal_rejected -- the parent's rows may never resubmit once split.
+  split_invalidated
+}
+
+model approval_request {
+  id                 String             @id @default(cuid())
+  approvable_id      String
+  approvable         approvable         @relation(fields: [approvable_id], references: [id], onDelete: Cascade)
+  approval_flow_id   String
+  approval_flow      approval_flow      @relation(fields: [approval_flow_id], references: [id])
+  status             ApprovalRequestStatus @default(pending)
+  // cmd_844 (app-generator upstream): identifies which submission ("round")
+  // this row belongs to -- every approval_request row created in the same
+  // submit transaction shares one round_id (cuid, generated once per
+  // submission). Backfilled to round_id = id for pre-migration rows (each
+  // is its own independent round). See app-generator's
+  // docs/knowledge/appendix/approval-flow.md §16.12.
+  round_id           String
+  approval_histories approval_history[]
+  created_at         DateTime           @default(now()) @db.Timestamptz(0)
+  updated_at         DateTime           @updatedAt @db.Timestamptz(0)
+  @@index([approvable_id])
+  @@index([approval_flow_id])
+  @@index([round_id])
+  @@index([status])
+}
+
+model approval_history {
+  id                  String           @id @default(cuid())
+  approval_request_id String
+  approval_request    approval_request @relation(fields: [approval_request_id], references: [id], onDelete: Cascade)
+  pre_status          Int
+  post_status         Int
+  message             String?
+  reason_kind         Int?             // 0=Customer 1=Internal
+  created_at          DateTime         @default(now()) @db.Timestamptz(0)
+  updated_at          DateTime         @updatedAt @db.Timestamptz(0)
+  creator_id          String
+  creator             user             @relation("ApprovalHistoryCreator", fields: [creator_id], references: [id])
+
+  @@index([creator_id])
+  @@index([approval_request_id])
+}
+
+model commentable {
+  id       String    @id @default(cuid())
+  comments comment[]
+  db_table db_table?
+}
+
+model inventory_transactionable {
+  id                     String                  @id @default(cuid())
+  sales_order_line       sales_order_line?
+  goods_receipt_line     goods_receipt_line?
+  inventory_movement     inventory_movement?
+  inventory_adjustment   inventory_adjustment?
+  inventory_transactions inventory_transaction[]
+}
+
+enum InventoryTransactionEventType {
+  reserve
+  ship
+  receive
+  release
+  cancel
+  move
+  adjust
+}
+
+model inventory_transaction {
+  id                            String                    @id @default(cuid())
+  inventory_transactionable_id  String
+  inventory_transactionable     inventory_transactionable @relation(fields: [inventory_transactionable_id], references: [id])
+  event_type                    InventoryTransactionEventType
+  quantity_delta                Int
+  reserved_delta                Int
+  product_id                    String
+  location_id                   String
+  lot_number                    String?
+  expiration_date               DateTime?                 @db.Timestamptz(0)
+  approved_via                  String?
+  created_at                    DateTime                  @default(now()) @db.Timestamptz(0)
+  updated_at                    DateTime                  @updatedAt @db.Timestamptz(0)
+  created_by_id                 String
+  created_by                    user                      @relation("InventoryTransactionCreatedBy", fields: [created_by_id], references: [id])
+  creator_id                    String
+  creator                       user                      @relation("InventoryTransactionCreator", fields: [creator_id], references: [id])
+  updater_id                    String
+  updater                       user                      @relation("InventoryTransactionUpdater", fields: [updater_id], references: [id])
+
+  @@index([inventory_transactionable_id])
+  @@index([created_by_id])
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([product_id])
+  @@index([quantity_delta])
+}
+
+model inventory_movement {
+  id                           String                     @id @default(cuid())
+  from_inventory_id            String
+  from_inventory               inventory                  @relation("InventoryMovementFrom", fields: [from_inventory_id], references: [id])
+  to_inventory_id               String
+  to_inventory                  inventory                  @relation("InventoryMovementTo", fields: [to_inventory_id], references: [id])
+  quantity                     Int
+  status                       String                     @default("pending")
+  approvable_id                String                     @unique
+  approvable                   approvable                 @relation(fields: [approvable_id], references: [id])
+  inventory_transactionable_id String?                    @unique
+  inventory_transactionable    inventory_transactionable? @relation(fields: [inventory_transactionable_id], references: [id])
+  created_at                   DateTime                   @default(now()) @db.Timestamptz(0)
+  updated_at                   DateTime                   @updatedAt @db.Timestamptz(0)
+  creator_id                   String?
+  creator                      user?                      @relation("InventoryMovementCreator", fields: [creator_id], references: [id])
+  updater_id                   String?
+  updater                      user?                      @relation("InventoryMovementUpdater", fields: [updater_id], references: [id])
+
+  @@index([from_inventory_id])
+  @@index([to_inventory_id])
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([quantity])
+}
+
+enum InventoryAdjustmentStatus {
+  pending
+  rejected
+}
+
+model inventory_adjustment {
+  id                           String                     @id @default(cuid())
+  inventory_id                 String
+  inventory                    inventory                  @relation(fields: [inventory_id], references: [id])
+  quantity_delta               Int
+  reason                       String?
+  status                       InventoryAdjustmentStatus @default(pending)
+  approvable_id                String                     @unique
+  approvable                   approvable                 @relation(fields: [approvable_id], references: [id])
+  inventory_transactionable_id String?                    @unique
+  inventory_transactionable    inventory_transactionable? @relation(fields: [inventory_transactionable_id], references: [id])
+  created_at                   DateTime                   @default(now()) @db.Timestamptz(0)
+  updated_at                   DateTime                   @updatedAt @db.Timestamptz(0)
+  creator_id                   String?
+  creator                      user?                      @relation("InventoryAdjustmentCreator", fields: [creator_id], references: [id])
+  updater_id                   String?
+  updater                      user?                      @relation("InventoryAdjustmentUpdater", fields: [updater_id], references: [id])
+
+  @@index([inventory_id])
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([quantity_delta])
+}
+
+model comment {
+  id             String      @id @default(cuid())
+  message        String
+  commentable_id String
+  commentable    commentable @relation(fields: [commentable_id], references: [id], onDelete: Cascade)
+  reactions      reaction[]
+  created_at     DateTime    @default(now()) @db.Timestamptz(0)
+  updated_at     DateTime    @updatedAt @db.Timestamptz(0)
+  creator_id     String
+  creator        user        @relation("CommentCreator", fields: [creator_id], references: [id])
+
+  @@index([creator_id])
+  @@index([commentable_id])
+}
+
+enum ReactionType {
+  like
+  love
+  laugh
+  surprised
+  sad
+}
+
+model reaction {
+  id         String       @id @default(cuid())
+  type       ReactionType
+  comment_id String
+  comment    comment  @relation(fields: [comment_id], references: [id], onDelete: Cascade)
+  user_id    String
+  user       user     @relation("ReactionUser", fields: [user_id], references: [id])
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+
+  @@unique([comment_id, user_id, type])
+  @@index([comment_id])
+  @@index([user_id])
+}
+
+model note {
+  id              String       @id @default(cuid())
+  title           String
+  description     String?
+  organization_id String
+  organization    organization @relation(fields: [organization_id], references: [id])
+  created_at      DateTime     @default(now()) @db.Timestamptz(0)
+  updated_at      DateTime     @updatedAt @db.Timestamptz(0)
+  creator_id      String
+  creator         user         @relation("NoteCreator", fields: [creator_id], references: [id])
+  updater_id      String
+  updater         user         @relation("NoteUpdater", fields: [updater_id], references: [id])
+
+  @@index([organization_id])
+  @@index([creator_id])
+  @@index([updater_id])
+}
+
+model attachable {
+  id          String       @id @default(cuid())
+  attachments attachment[]
+  resource    resource?
+  product     product?
+}
+
+enum AttachmentType {
+  image
+  file
+  video
+  audio
+}
+
+model attachment {
+  id                      String     @id @default(cuid())
+  type                    AttachmentType @default(image)
+  order                   Int        @default(0)
+  name                    String
+  path                    String
+  encrypted_original_name String?
+  name_iv                 String?
+  // Nullable: a direct-attachment FK (x-relationship type:direct, e.g.
+  // product.warranty_card_id) creates an attachment row with no attachable
+  // bridge owner at all -- attachable_id stays null for that row's whole
+  // life. onDelete: SetNull (not Cascade) because a null attachable_id is a
+  // normal, permanent state here, not a transient one pending cleanup.
+  attachable_id           String?
+  attachable              attachable? @relation(fields: [attachable_id], references: [id], onDelete: SetNull)
+  product_warranty_card             product?       @relation("ProductWarrantyCard")
+  leave_request_medical_certificate leave_request? @relation("LeaveRequestMedicalCertificate")
+  // Direct-attachment FK reverse field (cmd_793) -- hand-written, not
+  // generator-injected (validate_direct_attachment_reverse_fields checks
+  // this at generate time). See docs/knowledge/schema-yaml-configuration.md
+  // "Direct Attachment FK".
+  user_image              user?      @relation("UserImage")
+  created_at              DateTime   @default(now()) @db.Timestamptz(0)
+  updated_at              DateTime   @updatedAt @db.Timestamptz(0)
+  uploader_id              String?
+  uploader                 user?   @relation("AttachmentUploader", fields: [uploader_id], references: [id], onDelete: SetNull)
+  uploader_organization_id String?
+  @@index([attachable_id])
+  @@index([uploader_id])
+}
+
+model dashboard {
+  id         String             @id @default(cuid())
+  name       String
+  widgets    dashboard_widget[]
+  created_at DateTime           @default(now()) @db.Timestamptz(0)
+  updated_at DateTime           @updatedAt @db.Timestamptz(0)
+  creator_id String
+  creator    user               @relation("DashboardCreator", fields: [creator_id], references: [id])
+  updater_id String
+  updater    user               @relation("DashboardUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([name])
+}
+
+enum DashboardWidgetChartType {
+  pie
+  column
+  bar
+  line
+}
+
+enum DashboardWidgetStackMode {
+  grouped
+  stacked
+  standardized
+}
+
+enum DashboardWidgetGroupByBucket {
+  day
+  week
+  month
+  quarter
+  year
+}
+
+model dashboard_widget {
+  id             String    @id @default(cuid())
+  dashboard_id   String
+  dashboard      dashboard @relation(fields: [dashboard_id], references: [id], onDelete: Cascade)
+  name            String
+  entity_name     String
+  chart_type      DashboardWidgetChartType @default(column)
+  group_by_field  String
+  stack_mode      DashboardWidgetStackMode?
+  series_field    String?
+  group_by_bucket DashboardWidgetGroupByBucket?
+  timezone        Timezone  @default(utc)
+  filter_field    String?
+  filter_value    String?
+  order          Int       @default(0)
+  created_at     DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at     DateTime  @updatedAt @db.Timestamptz(0)
+  @@index([dashboard_id])
+}
+
+// Append-only audit trail for security-relevant events: auth lifecycle
+// (sign-in/out, account creation, sign-in rejection) and CRUD on protected
+// entities (roles, permissions, role assignments, …). Rows must outlive the
+// user they reference, so `actor_user_id` is a plain string with no FK
+// constraint — deleting a user does not cascade-delete their audit history.
+// `actor_user_id` is nullable because some events (rejected sign-in with an
+// unknown email, system-triggered actions) have no resolved actor.
+//
+// Append-only is enforced in layers (docs/knowledge/audit-log-append-only.md):
+// a Prisma Client guard (lib/audit-log-integrity/guard.ts), a row trigger and
+// privilege template (prisma/sql/audit_log_append_only.sql), and a digest
+// chain over closed periods. `metadata` never contains personal data.
+//
+// The table is range-partitioned on `created_at` by that SQL template, which
+// needs the partition key in the primary key; Prisma cannot declare
+// partitioning, and `prisma db push` / `migrate dev` leave a partitioned
+// parent table alone.
+model audit_log {
+  id            String   @default(cuid())
+  actor_user_id String?
+  actor_user    user?    @relation(fields: [actor_user_id], references: [id], onDelete: Restrict)
+  action        String
+  target_table  String?
+  target_id     String?
+  metadata      Json?
+  // Issue #1306: server-generated id of the request that wrote the row
+  // (lib/request-id.ts); null for rows written outside a request. No source
+  // address is stored: the table is append-only, so it could never be redacted.
+  request_id    String?
+  created_at    DateTime @default(now()) @db.Timestamptz(0)
+
+  @@id([id, created_at])
+  @@index([actor_user_id])
+  @@index([target_table, target_id])
+  @@index([created_at])
+}
+
+// One digest per closed audit_log period (SHA-256 over the period's rows,
+// chained to the previous period's digest). Append-only like audit_log: the
+// SQL template adds the same trigger. See docs/knowledge/audit-log-append-only.md.
+model audit_log_digest {
+  id              String   @id @default(cuid())
+  period_start    DateTime @unique @db.Timestamptz(0)
+  period_end      DateTime @db.Timestamptz(0)
+  row_count       Int
+  digest          String
+  previous_digest String?
+  created_at      DateTime @default(now()) @db.Timestamptz(0)
+}
+
+// One-day idempotency-key cache for external API create calls
+// (ai-agent-integration-design.md "Idempotency keys and rate limiting —
+// resolved design"). A row is written in the SAME transaction as the
+// record it guards -- unlike Redis, Postgres can commit or roll back both
+// together, so a crash mid-write can never leave the key and the record
+// out of sync (the structural reason this is a table, not a cache — see
+// the design doc's "why the table wins"). Scope: single-record create
+// endpoints only -- update/delete already converge to the same end state
+// on retry, and CSV import already has its own key-column dedup.
+//
+// Retention is enforced logically (a row older than one day is treated as
+// expired at lookup time, in lib/idempotency.ts), not by a scheduled
+// deletion job -- the design ruling deliberately does not add a new
+// scheduling mechanism for a housekeeping delete. A stale row is simply
+// overwritten the next time its (key, actor, entity) tuple is reused.
+model idempotency_key {
+  id              String   @id @default(cuid())
+  key             String
+  actor_user_id   String
+  actor_user      user     @relation(fields: [actor_user_id], references: [id], onDelete: Cascade)
+  // The entity name the key was scoped to (route template's `parent`
+  // identifier, e.g. 'invoice') -- the same caller may reuse one key value
+  // across different endpoints without collision.
+  target_entity   String
+  // SHA-256 hex of the request body actually submitted. A retry with the
+  // same key but a different body is a client bug, not a legitimate
+  // replay -- rejected as a conflict rather than silently served the first
+  // request's stale result (see lib/idempotency.ts).
+  request_hash    String
+  response_status Int
+  response_body   Json
+  created_at      DateTime @default(now()) @db.Timestamptz(0)
+
+  @@unique([key, actor_user_id, target_entity], name: "idempotency_key_actor_target")
+  @@index([actor_user_id])
+  @@index([created_at])
+}
+
+// Single-use MFA recovery codes (S5). One row per generated code.
+// `code_hash` is bcrypt of the *normalized* plaintext (uppercased, dashes
+// stripped) so verification doesn't have to guess at the user's
+// punctuation habits. `used_at` is set on first successful verification
+// and the row is then dead weight — kept around so a future "MFA audit
+// log" page can show "X recovery codes used" without joining elsewhere.
+model mfa_recovery_code {
+  id         String    @id @default(cuid())
+  user_id    String
+  user       user      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  code_hash  String
+  used_at    DateTime? @db.Timestamptz(0)
+  created_at DateTime  @default(now()) @db.Timestamptz(0)
+
+  @@index([user_id])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NextAuth (@next-auth/prisma-adapter) auxiliary tables.
+//
+// `Account`, `Session`, `VerificationToken` are PascalCase by NextAuth
+// contract — the adapter accesses them as `prisma.account`, `prisma.session`,
+// `prisma.verificationToken`, which the Prisma client derives by
+// lower-casing the first letter of the model name.
+//
+// The `User` model required by PrismaAdapter is *the same row* as our
+// domain `user` (see `model user` above) — `prisma.user` resolves to that
+// model since Prisma lower-cases the model name. The adapter writes
+// `emailVerified` / `image` directly into the merged table; the
+// `user_account ↔ User` mirror that existed in earlier versions is gone.
+//
+// `session: { strategy: 'jwt' }` is kept in auth.ts so the Credentials
+// provider keeps working:
+//   - `Account` rows are written on every OAuth sign-in (identity stability
+//     by providerAccountId).
+//   - `Session` is unused today; lights up under Auth.js v5 (database
+//     sessions).
+//   - `VerificationToken` is unused until an Email/magic-link provider is
+//     added.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              user    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         user     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model db_table {
+  id             String      @id @default(cuid())
+  name           String      @unique
+  description    String?
+  commentable_id String      @unique
+  commentable    commentable @relation(fields: [commentable_id], references: [id], onDelete: Cascade)
+  created_at     DateTime    @default(now()) @db.Timestamptz(0)
+  updated_at     DateTime    @updatedAt @db.Timestamptz(0)
+  creator_id     String
+  creator        user        @relation("DbTableCreator", fields: [creator_id], references: [id])
+  updater_id     String
+  updater        user        @relation("DbTableUpdater", fields: [updater_id], references: [id])
+  fields         field[]     @relation("ParentTable")
+  referenced_by  field[]     @relation("ReferenceTable")
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([description])
+}
+
+enum FieldType {
+  string
+  number
+  boolean
+  date
+}
+
+model field {
+  id           String    @id @default(cuid())
+  name         String
+  type         FieldType
+  db_table_id  String
+  db_table     db_table  @relation("ParentTable", fields: [db_table_id], references: [id], onDelete: Cascade)
+  reference_id String?
+  reference    db_table? @relation("ReferenceTable", fields: [reference_id], references: [id])
+  max_length   Int
+  max          Int?
+  regex        String?
+  required     Boolean   @default(true)
+  created_at   DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime  @updatedAt @db.Timestamptz(0)
+  @@index([db_table_id])
+  @@index([reference_id])
+}
+
+model xxxxx_xxxxx {
+  id           String        @id @default(cuid())
+  name         String        @unique
+  description  String?
+  team         String?
+  created_at   DateTime      @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime      @updatedAt @db.Timestamptz(0)
+  creator_id   String
+  creator      user          @relation("XxxxxXxxxxCreator", fields: [creator_id], references: [id])
+  updater_id   String
+  updater      user          @relation("XxxxxXxxxxUpdater", fields: [updater_id], references: [id])
+  yyyyy_yyyyys yyyyy_yyyyy[]
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([team])
+  @@index([description])
+}
+
+model yyyyy_yyyyy {
+  id             String      @id @default(cuid())
+  name           String
+  type           FieldType
+  xxxxx_xxxxx_id String
+  xxxxx_xxxxx    xxxxx_xxxxx @relation(fields: [xxxxx_xxxxx_id], references: [id], onDelete: Cascade)
+  max_length     Int?
+  max            Int?
+  regex          String?
+  required       Boolean     @default(true)
+  written_by     String
+  created_at     DateTime    @default(now()) @db.Timestamptz(0)
+  updated_at     DateTime    @updatedAt @db.Timestamptz(0)
+  @@index([xxxxx_xxxxx_id])
+}
+
+model parent1 {
+  id              String           @id @default(cuid())
+  name            String           @unique
+  organization_id String?
+  organization    organization?    @relation(fields: [organization_id], references: [id], onDelete: SetNull)
+  description     String?
+  price           Int
+  due_date        DateTime         @db.Timestamptz(0)
+  image_url       String?
+  created_at      DateTime         @default(now()) @db.Timestamptz(0)
+  updated_at      DateTime         @updatedAt @db.Timestamptz(0)
+  creator_id      String
+  creator         user             @relation("Parent1Creator", fields: [creator_id], references: [id])
+  updater_id      String
+  updater         user             @relation("Parent1Updater", fields: [updater_id], references: [id])
+  parent1_child1s parent1_child1[]
+  parent1_child2s parent1_child2[]
+  parent1_lists   parent1_list[]
+
+  @@index([creator_id])
+  @@index([organization_id])
+  @@index([updater_id])
+  @@index([description])
+}
+
+model parent1_child1 {
+  id         String   @id @default(cuid())
+  order      Int      @default(0)
+  name       String
+  type       FieldType
+  parent1_id String
+  parent1    parent1  @relation(fields: [parent1_id], references: [id], onDelete: Cascade)
+  max_length Int?
+  max        Int?
+  regex      String?
+  required   Boolean  @default(true)
+  written_by String
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  @@index([parent1_id])
+}
+
+model parent1_child2 {
+  id         String    @id @default(cuid())
+  name       String
+  parent1_id String
+  parent1    parent1   @relation(fields: [parent1_id], references: [id], onDelete: Cascade)
+  required   Boolean   @default(true)
+  start_date DateTime? @db.Timestamptz(0)
+  end_date   DateTime  @db.Timestamptz(0)
+  created_at DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at DateTime  @updatedAt @db.Timestamptz(0)
+  @@index([parent1_id])
+}
+
+model parent1_list {
+  id         String   @id @default(cuid())
+  name       String
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  parent1_id String
+  parent1    parent1  @relation(fields: [parent1_id], references: [id], onDelete: Cascade)
+  @@index([parent1_id])
+}
+
+model procedure {
+  id          String      @id @default(cuid())
+  name        String
+  description String?
+  created_at  DateTime    @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime    @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user        @relation("ProcedureCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user        @relation("ProcedureUpdater", fields: [updater_id], references: [id])
+  assignee_id String?
+  assignee    user?       @relation("ProcedureAssignee", fields: [assignee_id], references: [id])
+  parent_id   String?
+  parent      procedure?  @relation("ParentChild", fields: [parent_id], references: [id])
+  children    procedure[] @relation("ParentChild")
+  preceded_by procedure[] @relation("BeforeAfter")
+  followed_by procedure[] @relation("BeforeAfter")
+
+  @@index([creator_id])
+  @@index([assignee_id])
+  @@index([parent_id])
+  @@index([updater_id])
+  @@index([description])
+  @@index([name])
+}
+
+model resource {
+  id              String       @id @default(cuid())
+  name            String
+  description     String?
+  organization_id String
+  organization    organization @relation(fields: [organization_id], references: [id])
+  attachable_id   String       @unique
+  attachable      attachable   @relation(fields: [attachable_id], references: [id])
+  bookings        booking[]
+  created_at      DateTime     @default(now()) @db.Timestamptz(0)
+  updated_at      DateTime     @updatedAt @db.Timestamptz(0)
+  creator_id      String
+  creator         user         @relation("ResourceCreator", fields: [creator_id], references: [id])
+  updater_id      String
+  updater         user         @relation("ResourceUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([organization_id])
+  @@index([updater_id])
+  @@index([name])
+}
+
+model booking {
+  id          String   @id @default(cuid())
+  name        String
+  resource_id String
+  resource    resource @relation(fields: [resource_id], references: [id], onDelete: Cascade)
+  start_time  DateTime @db.Timestamptz(0)
+  end_time    DateTime @db.Timestamptz(0)
+  created_at  DateTime @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user     @relation("BookingCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user     @relation("BookingUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([resource_id])
+  @@index([updater_id])
+  @@index([end_time])
+  @@index([name])
+  @@index([start_time])
+}
+
+enum DayOfWeek {
+  sunday
+  monday
+  tuesday
+  wednesday
+  thursday
+  friday
+  saturday
+}
+
+model shift_template {
+  id          String   @id @default(cuid())
+  user_id     String
+  user        user     @relation("ShiftTemplateUser", fields: [user_id], references: [id])
+  day_of_week DayOfWeek
+  start_time  DateTime @db.Timetz(0)
+  end_time    DateTime @db.Timetz(0)
+  created_at  DateTime @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user     @relation("ShiftTemplateCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user     @relation("ShiftTemplateUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([user_id])
+  @@index([end_time])
+  @@index([start_time])
+}
+
+enum ShiftStatus {
+  scheduled
+  approved
+  cancelled
+}
+
+model shift {
+  id         String   @id @default(cuid())
+  user_id    String
+  user       user     @relation("ShiftUser", fields: [user_id], references: [id])
+  start_time DateTime @db.Timestamptz(0)
+  end_time   DateTime @db.Timestamptz(0)
+  status     ShiftStatus
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  creator_id String
+  creator    user     @relation("ShiftCreator", fields: [creator_id], references: [id])
+  updater_id String
+  updater    user     @relation("ShiftUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([user_id])
+  @@index([end_time])
+  @@index([start_time])
+}
+
+model product {
+  id                 String              @id @default(cuid())
+  code               String              @unique
+  name               String
+  price              Int
+  barcode            String?
+  attachable_id      String              @unique
+  attachable         attachable          @relation(fields: [attachable_id], references: [id])
+  // Nullable, not required: an existing `product` table may already have
+  // rows, and an ADD COLUMN ... NOT NULL with no default fails a migration
+  // against non-empty data. The REQUIRED direct-attachment FK code path is
+  // covered instead by the generator's own direct_attachment_gate fixture
+  // (a from-scratch fixture DB has no such constraint), not by this
+  // consumer schema.
+  warranty_card_id   String?             @unique
+  warranty_card      attachment?         @relation("ProductWarrantyCard", fields: [warranty_card_id], references: [id], onDelete: SetNull)
+  spec_sheet_url     String?
+  inventories                    inventory[]
+  sales_order_lines              sales_order_line[]
+  purchase_order_lines            purchase_order_line[]
+  asn_lines                       asn_line[]
+  goods_receipt_lines             goods_receipt_line[]
+  asset_components               asset_component[] @relation("AssetComponentProduct")
+  spare_parts                    spare_part[] @relation("SparePartRelatedProduct")
+  created_at                     DateTime                        @default(now()) @db.Timestamptz(0)
+  updated_at         DateTime            @updatedAt @db.Timestamptz(0)
+  creator_id         String
+  creator            user                @relation("ProductCreator", fields: [creator_id], references: [id])
+  updater_id         String
+  updater            user                @relation("ProductUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([name])
+  @@index([price])
+}
+
+model inventory {
+  id                String    @id @default(cuid())
+  product_id        String
+  product           product   @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  quantity          Int       @default(0)
+  reserved_quantity Int       @default(0)
+  location_id       String
+  location          location  @relation(fields: [location_id], references: [id])
+  lot_number        String?
+  expiration_date   DateTime?
+  created_at        DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at        DateTime  @updatedAt @db.Timestamptz(0)
+  creator_id        String
+  creator           user      @relation("InventoryCreator", fields: [creator_id], references: [id])
+  updater_id        String
+  updater           user      @relation("InventoryUpdater", fields: [updater_id], references: [id])
+  goods_receipt_lines goods_receipt_line[] @relation("ReceiptLineInventory")
+  sales_order_lines sales_order_line[]
+  movements_from    inventory_movement[]   @relation("InventoryMovementFrom")
+  movements_to      inventory_movement[]   @relation("InventoryMovementTo")
+  adjustments       inventory_adjustment[]
+
+  @@index([creator_id])
+  @@index([location_id])
+  @@index([product_id])
+  @@index([updater_id])
+  @@index([quantity])
+}
+
+model location {
+  id          String      @id @default(cuid())
+  name        String
+  inventories inventory[]
+  created_at  DateTime    @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime    @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user        @relation("LocationCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user        @relation("LocationUpdater", fields: [updater_id], references: [id])
+  invalidated_at            DateTime?
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([name])
+}
+
+model sales_order {
+  id          String              @id @default(cuid())
+  order_no    String
+  customer_id String
+  customer    user                @relation("Buyer", fields: [customer_id], references: [id])
+  items       sales_order_line[]
+  created_at  DateTime            @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime            @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user                @relation("SalesOrderCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user                @relation("SalesOrderUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([customer_id])
+  @@index([updater_id])
+  @@index([order_no])
+}
+
+enum SalesOrderLineStatus {
+  draft
+  pending
+  split
+  rejected
+}
+
+model sales_order_line {
+  id                    String                 @id @default(cuid())
+  sales_order_id        String
+  sales_order           sales_order            @relation(fields: [sales_order_id], references: [id], onDelete: Cascade)
+  product_id            String
+  product               product                @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  quantity              Int
+  status                SalesOrderLineStatus   @default(draft)
+  price                 Int?
+  approvable_id                 String                    @unique
+  approvable                    approvable                @relation(fields: [approvable_id], references: [id])
+  inventory_transactionable_id  String?                    @unique
+  inventory_transactionable     inventory_transactionable? @relation(fields: [inventory_transactionable_id], references: [id])
+  parent_id            String?
+  parent               sales_order_line?   @relation("SalesOrderLineSplit", fields: [parent_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children             sales_order_line[]  @relation("SalesOrderLineSplit")
+  inventory_id         String?
+  inventory            inventory?        @relation(fields: [inventory_id], references: [id])
+  created_at           DateTime          @default(now()) @db.Timestamptz(0)
+  updated_at           DateTime          @updatedAt @db.Timestamptz(0)
+  creator_id           String?
+  creator              user?             @relation("SalesOrderLineCreator", fields: [creator_id], references: [id])
+  updater_id           String?
+  updater              user?             @relation("SalesOrderLineUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([inventory_id])
+  @@index([parent_id])
+  @@index([product_id])
+  @@index([sales_order_id])
+  @@index([updater_id])
+  @@index([quantity])
+}
+
+enum LeaveRequestStatus {
+  pending
+  approved
+  rejected
+  draft
+}
+
+model leave_request {
+  id            String     @id @default(cuid())
+  user_id       String
+  user          user       @relation("LeaveRequestUser", fields: [user_id], references: [id])
+  start_date    DateTime   @db.Timestamptz(0)
+  end_date      DateTime   @db.Timestamptz(0)
+  reason        String
+  status        LeaveRequestStatus @default(pending)
+  approvable_id String     @unique
+  approvable    approvable @relation(fields: [approvable_id], references: [id])
+  medical_certificate_id String?     @unique
+  medical_certificate    attachment? @relation("LeaveRequestMedicalCertificate", fields: [medical_certificate_id], references: [id], onDelete: SetNull)
+  created_at    DateTime   @default(now()) @db.Timestamptz(0)
+  updated_at    DateTime   @updatedAt @db.Timestamptz(0)
+  creator_id    String
+  creator       user       @relation("LeaveRequestCreator", fields: [creator_id], references: [id])
+  updater_id    String
+  updater       user       @relation("LeaveRequestUpdater", fields: [updater_id], references: [id])
+  assignee_id   String?
+  assignee      user?      @relation("LeaveRequestAssignee", fields: [assignee_id], references: [id])
+
+  @@index([creator_id])
+  @@index([assignee_id])
+  @@index([updater_id])
+  @@index([user_id])
+  @@index([end_date])
+  @@index([start_date])
+}
+
+// ============================================================
+// Cell 2: count mode, no lines (supply_request example)
+// ============================================================
+
+model supply_pool {
+  id                 String              @id @default(cuid())
+  name               String
+  description        String?
+  quantity           Int
+  reserved_quantity  Int                 @default(0)
+  supply_allocations supply_allocation[]
+  created_at         DateTime            @default(now()) @db.Timestamptz(0)
+  updated_at         DateTime            @updatedAt @db.Timestamptz(0)
+  creator_id         String
+  creator            user                @relation("SupplyPoolCreator", fields: [creator_id], references: [id])
+  updater_id         String
+  updater            user                @relation("SupplyPoolUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([description])
+  @@index([name])
+}
+
+model supply_request {
+  id                 String              @id @default(cuid())
+  name               String
+  description        String?
+  quantity           Int
+  supply_allocations supply_allocation[]
+  created_at         DateTime            @default(now()) @db.Timestamptz(0)
+  updated_at         DateTime            @updatedAt @db.Timestamptz(0)
+  creator_id         String
+  creator            user                @relation("SupplyRequestCreator", fields: [creator_id], references: [id])
+  updater_id         String
+  updater            user                @relation("SupplyRequestUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([description])
+  @@index([name])
+}
+
+model supply_allocation {
+  id                String         @id @default(cuid())
+  supply_request_id String
+  supply_request    supply_request @relation(fields: [supply_request_id], references: [id], onDelete: Cascade)
+  supply_pool_id    String
+  supply_pool       supply_pool    @relation(fields: [supply_pool_id], references: [id])
+  quantity          Int
+  created_at        DateTime       @default(now()) @db.Timestamptz(0)
+
+  @@index([supply_request_id])
+  @@index([supply_pool_id])
+}
+
+// ============================================================
+// Cell 3: item mode, no lines (room_reservation example)
+// ============================================================
+
+model room_type {
+  id                String             @id @default(cuid())
+  name              String
+  capacity          Int?
+  description       String?
+  stripe_price_id   String             @default("")
+  rooms             room[]
+  room_reservations room_reservation[]
+  created_at        DateTime           @default(now()) @db.Timestamptz(0)
+  updated_at        DateTime           @updatedAt @db.Timestamptz(0)
+  creator_id        String
+  creator           user               @relation("RoomTypeCreator", fields: [creator_id], references: [id])
+  updater_id        String
+  updater           user               @relation("RoomTypeUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([description])
+  @@index([name])
+}
+
+enum RoomStatus {
+  available
+  maintenance
+}
+
+model room {
+  id                String             @id @default(cuid())
+  room_no           String
+  room_type_id      String
+  room_type         room_type          @relation(fields: [room_type_id], references: [id], onDelete: Cascade)
+  floor             Int?
+  status            RoomStatus         @default(available)
+  room_reservations room_reservation[]
+  asset_components  asset_component[] @relation("AssetComponentRoom")
+  created_at        DateTime           @default(now()) @db.Timestamptz(0)
+  updated_at        DateTime           @updatedAt @db.Timestamptz(0)
+  creator_id        String
+  creator           user               @relation("RoomCreator", fields: [creator_id], references: [id])
+  updater_id        String
+  updater           user               @relation("RoomUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([room_type_id])
+  @@index([updater_id])
+  @@index([room_no])
+}
+
+model room_reservation {
+  id           String    @id @default(cuid())
+  guest_name   String
+  room_type_id String
+  room_type    room_type @relation(fields: [room_type_id], references: [id])
+  room_id      String?
+  room         room?     @relation(fields: [room_id], references: [id])
+  check_in     DateTime  @db.Timestamptz(0)
+  check_out    DateTime  @db.Timestamptz(0)
+  created_at   DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime  @updatedAt @db.Timestamptz(0)
+  creator_id   String
+  creator      user      @relation("RoomReservationCreator", fields: [creator_id], references: [id])
+  updater_id   String
+  updater      user      @relation("RoomReservationUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([room_id])
+  @@index([room_type_id])
+  @@index([updater_id])
+  @@index([check_in])
+  @@index([check_out])
+  @@index([guest_name])
+}
+
+// ============================================================
+// Procurement lifecycle (PO / ASN / Goods Receipt)
+// ============================================================
+
+enum PurchaseOrderStatus {
+  draft
+  issued
+  partially_received
+  received
+  cancelled
+}
+
+model purchase_order {
+  id                             String                           @id @default(cuid())
+  order_no                       String
+  status                         PurchaseOrderStatus              @default(draft)
+  lines                          purchase_order_line[]
+  asns                           asn[]
+  goods_receipts                 goods_receipt[]
+  created_at                     DateTime                         @default(now()) @db.Timestamptz(0)
+  updated_at                     DateTime                         @updatedAt @db.Timestamptz(0)
+  creator_id                     String
+  creator                        user                             @relation("PurchaseOrderCreator", fields: [creator_id], references: [id])
+  updater_id                     String
+  updater                        user                             @relation("PurchaseOrderUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([order_no])
+}
+
+enum PurchaseOrderLineStatus {
+  outstanding
+  partially_received
+  fully_received
+  cancelled
+}
+
+model purchase_order_line {
+  id                 String                   @id @default(cuid())
+  purchase_order_id  String
+  purchase_order     purchase_order           @relation(fields: [purchase_order_id], references: [id], onDelete: Cascade)
+  product_id         String
+  product            product                  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  ordered_quantity   Int
+  done_quantity      Int                      @default(0)
+  cancelled_quantity Int                      @default(0)
+  outstanding_quantity Int                    @default(0)
+  status             PurchaseOrderLineStatus @default(outstanding)
+  created_at         DateTime                 @default(now()) @db.Timestamptz(0)
+  updated_at         DateTime                 @updatedAt @db.Timestamptz(0)
+
+  @@index([purchase_order_id])
+  @@index([product_id])
+}
+
+enum AsnStatus {
+  draft
+  sent
+  partially_matched
+  matched
+  cancelled
+}
+
+model asn {
+  id                String                    @id @default(cuid())
+  asn_no            String
+  purchase_order_id String?
+  purchase_order    purchase_order?           @relation(fields: [purchase_order_id], references: [id])
+  status            AsnStatus                 @default(draft)
+  lines             asn_line[]
+  goods_receipts    goods_receipt[]
+  created_at        DateTime                  @default(now()) @db.Timestamptz(0)
+  updated_at        DateTime                  @updatedAt @db.Timestamptz(0)
+  creator_id        String
+  creator           user                      @relation("AsnCreator", fields: [creator_id], references: [id])
+  updater_id        String
+  updater           user                      @relation("AsnUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([purchase_order_id])
+  @@index([updater_id])
+  @@index([asn_no])
+}
+
+enum AsnLineStatus {
+  outstanding
+  partially_matched
+  fully_matched
+  cancelled
+}
+
+model asn_line {
+  id                   String    @id @default(cuid())
+  asn_id               String
+  asn                  asn       @relation(fields: [asn_id], references: [id], onDelete: Cascade)
+  product_id           String
+  product              product   @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  shipped_quantity     Int
+  done_quantity        Int       @default(0)
+  cancelled_quantity   Int       @default(0)
+  outstanding_quantity Int       @default(0)
+  status               AsnLineStatus @default(outstanding)
+  created_at           DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at           DateTime  @updatedAt @db.Timestamptz(0)
+
+  @@index([asn_id])
+  @@index([product_id])
+}
+
+enum GoodsReceiptStatus {
+  draft
+  confirmed
+  cancelled
+}
+
+model goods_receipt {
+  id                String                    @id @default(cuid())
+  receipt_no        String
+  purchase_order_id String?
+  purchase_order    purchase_order?           @relation(fields: [purchase_order_id], references: [id])
+  asn_id            String?
+  asn               asn?                      @relation(fields: [asn_id], references: [id])
+  status            GoodsReceiptStatus        @default(draft)
+  confirmed_at      DateTime?                 @db.Timestamptz(0)
+  lines             goods_receipt_line[]
+  created_at        DateTime                  @default(now()) @db.Timestamptz(0)
+  updated_at        DateTime                  @updatedAt @db.Timestamptz(0)
+  creator_id        String
+  creator           user                      @relation("GoodsReceiptCreator", fields: [creator_id], references: [id])
+  updater_id        String
+  updater           user                      @relation("GoodsReceiptUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([purchase_order_id])
+  @@index([asn_id])
+  @@index([updater_id])
+  @@index([receipt_no])
+}
+
+enum GoodsReceiptLineStatus {
+  pending
+  split
+  rejected
+}
+
+model goods_receipt_line {
+  id                   String            @id @default(cuid())
+  goods_receipt_id     String
+  goods_receipt        goods_receipt     @relation(fields: [goods_receipt_id], references: [id], onDelete: Cascade)
+  product_id           String
+  product              product           @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  receipt_quantity     Int
+  status               GoodsReceiptLineStatus @default(pending)
+  inventory_id         String?
+  inventory            inventory?        @relation("ReceiptLineInventory", fields: [inventory_id], references: [id])
+  approvable_id        String           @unique
+  approvable           approvable       @relation(fields: [approvable_id], references: [id])
+  parent_id            String?
+  parent               goods_receipt_line?   @relation("ReceiptLineSplit", fields: [parent_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children             goods_receipt_line[]  @relation("ReceiptLineSplit")
+  is_split_result      Boolean           @default(false)
+  inventory_transactionable_id String?                     @unique
+  inventory_transactionable    inventory_transactionable? @relation(fields: [inventory_transactionable_id], references: [id])
+  created_at           DateTime          @default(now()) @db.Timestamptz(0)
+  updated_at           DateTime          @updatedAt @db.Timestamptz(0)
+  creator_id           String?
+  creator              user?             @relation("GoodsReceiptLineCreator", fields: [creator_id], references: [id])
+  updater_id           String?
+  updater              user?             @relation("GoodsReceiptLineUpdater", fields: [updater_id], references: [id])
+  assignee_id          String?
+  assignee             user?             @relation("GoodsReceiptLineAssignee", fields: [assignee_id], references: [id])
+
+  @@index([goods_receipt_id])
+  @@index([inventory_id])
+  @@index([parent_id])
+  @@index([creator_id])
+  @@index([assignee_id])
+  @@index([product_id])
+  @@index([updater_id])
+  @@index([receipt_quantity])
+}
+
+model mobile_session {
+  id                 String    @id @default(cuid())
+  user_id            String
+  user               user      @relation("UserMobileSessions", fields: [user_id], references: [id], onDelete: Cascade)
+  refresh_token_hash String    @unique
+  device_name        String?
+  last_used_at       DateTime  @default(now()) @db.Timestamptz(0)
+  expires_at         DateTime  @db.Timestamptz(0)
+  revoked_at         DateTime? @db.Timestamptz(0)
+  created_at         DateTime  @default(now()) @db.Timestamptz(0)
+
+  @@index([user_id])
+}
+
+// Server-side record of a web (Auth.js) session (app-generator 7.0.1, Issue
+// #1127). The session stays a signed JWT cookie; auth.ts stamps this row's id
+// into the token at sign-in (`sid`) and every session read joins the row into
+// the user lookup, so a missing row ends the session. `expires_at` only bounds
+// how long a row is kept; expired rows are purged by `npm run db:purge-expired`.
+model web_session {
+  id         String   @id @default(cuid())
+  user_id    String
+  user       user     @relation("UserWebSessions", fields: [user_id], references: [id], onDelete: Cascade)
+  expires_at DateTime @db.Timestamptz(0)
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+
+  @@index([user_id])
+  @@index([expires_at])
+}
+
+model notification {
+  id         String   @id @default(cuid())
+  user_id    String
+  user       user     @relation("NotificationUser", fields: [user_id], references: [id], onDelete: Cascade)
+  type       String
+  payload    Json
+  read       Boolean  @default(false)
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+
+  @@index([user_id, read])
+  @@index([user_id, created_at(sort: Desc)])
+}
+
+// ============================================================
+// Permanent regression fixtures (see json_schema.yaml comment above
+// the `asset` / `spare_part` / `maintenance_ticket` definitions).
+// ============================================================
+
+model asset {
+  id              String    @id @default(cuid())
+  asset_tag       String
+  parent_asset_id String?
+  parent_asset    asset?    @relation("AssetParentChild", fields: [parent_asset_id], references: [id])
+  child_assets    asset[]   @relation("AssetParentChild")
+  manual_url      String
+  unit_cost       Decimal   @default(0) @db.Decimal(10, 2)
+  under_warranty  Boolean   @default(false)
+  commissioned_at DateTime  @default(now()) @db.Timestamptz(0)
+  components      asset_component[]
+  created_at      DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at      DateTime  @updatedAt @db.Timestamptz(0)
+  creator_id      String
+  creator         user      @relation("AssetCreator", fields: [creator_id], references: [id])
+  updater_id      String
+  updater         user      @relation("AssetUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([parent_asset_id])
+  @@index([asset_tag])
+  @@index([unit_cost])
+}
+
+model asset_component {
+  id                     String   @id @default(cuid())
+  asset_id               String
+  asset                  asset    @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+  note                   String
+  component_product_id   String
+  component_product      product  @relation("AssetComponentProduct", fields: [component_product_id], references: [id])
+  component_room_id      String?
+  component_room         room?    @relation("AssetComponentRoom", fields: [component_room_id], references: [id])
+  created_at             DateTime @default(now()) @db.Timestamptz(0)
+  updated_at             DateTime @updatedAt @db.Timestamptz(0)
+
+  @@index([asset_id])
+  @@index([component_product_id])
+  @@index([component_room_id])
+}
+
+model spare_part {
+  id                 String   @id @default(cuid())
+  name               String
+  description        String?
+  related_product_id String
+  related_product     product @relation("SparePartRelatedProduct", fields: [related_product_id], references: [id])
+  created_at  DateTime @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user     @relation("SparePartCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user     @relation("SparePartUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([related_product_id])
+  @@index([description])
+  @@index([name])
+}
+
+enum MaintenanceTicketStatus {
+  open
+  approved
+  rejected
+  draft
+}
+
+enum MaintenanceTicketCategory {
+  general
+  urgent
+}
+
+model maintenance_ticket {
+  id              String                    @id @default(cuid())
+  category        MaintenanceTicketCategory @default(general)
+  status          MaintenanceTicketStatus @default(open)
+  organization_id String
+  organization    organization            @relation(fields: [organization_id], references: [id])
+  approvable_id   String                  @unique
+  approvable      approvable              @relation(fields: [approvable_id], references: [id])
+  created_at      DateTime                @default(now()) @db.Timestamptz(0)
+  updated_at      DateTime                @updatedAt @db.Timestamptz(0)
+  creator_id      String
+  creator         user                    @relation("MaintenanceTicketCreator", fields: [creator_id], references: [id])
+  updater_id      String
+  updater         user                    @relation("MaintenanceTicketUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([organization_id])
+}
+
+// cmd_825/cmd_826: permanent regression fixture -- an editable (edit:true)
+// terminal:true x-approval entity, so the generated resubmit tests exercise
+// the edge-trigger's own positive-predicate guard rather than merely a
+// schema's edit:false lockout. See code_generator/json_schema.yaml's
+// approval_edit_terminal_test entry for the full rationale.
+enum ApprovalEditTerminalTestStatus {
+  pending
+  approved
+  rejected
+  draft
+  archived
+}
+
+model approval_edit_terminal_test {
+  id            String                         @id @default(cuid())
+  title         String
+  status        ApprovalEditTerminalTestStatus @default(pending)
+  approvable_id String                         @unique
+  approvable    approvable                     @relation(fields: [approvable_id], references: [id])
+  created_at    DateTime                       @default(now()) @db.Timestamptz(0)
+  updated_at    DateTime                       @updatedAt @db.Timestamptz(0)
+  creator_id    String
+  creator       user                           @relation("ApprovalEditTerminalTestCreator", fields: [creator_id], references: [id])
+  updater_id    String
+  updater       user                           @relation("ApprovalEditTerminalTestUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([title])
+}
+
+// x-payment record lifecycle (generated when any entity declares
+// x-payment: true). One row per payable record: `pending` from the moment the
+// record is created until Stripe confirms payment, then `paid` (kept as the
+// permanent payment record). A record that is never paid is deleted together
+// with its row here. entity_name/record_id point at the paying entity's row by
+// value, deliberately without a foreign key, because the table serves every
+// x-payment entity at once. See lib/payment/.
+enum PayableStatus {
+  pending
+  paid
+}
+
+model payable {
+  id                         String        @id @default(cuid())
+  entity_name                String
+  record_id                  String
+  status                     PayableStatus @default(pending)
+  stripe_checkout_session_id String        @unique
+  amount                     Int?
+  currency                   String        @default("usd")
+  created_at                 DateTime      @default(now()) @db.Timestamptz(0)
+  paid_at                    DateTime?     @db.Timestamptz(0)
+
+  @@unique([entity_name, record_id])
+  @@index([status])
+}

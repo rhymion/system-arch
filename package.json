@@ -1,0 +1,24 @@
+{
+  "name": "app-template",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Template repository for the Rhymion App Generator. Edit prj/, then deploy.",
+  "scripts": {
+    "setup": "bash scripts/setup.sh",
+    "sync": "npm --prefix app-generator run prj:sync",
+    "dev": "npm --prefix app-generator run prj:sync && npm --prefix app-generator run dev:full",
+    "build": "npm --prefix app-generator run prj:sync && npm --prefix app-generator run build:full",
+    "start": "npm --prefix app-generator run start",
+    "test:e2e:build": "npm --prefix app-generator run prj:sync && npm --prefix app-generator run test:e2e:build",
+    "test:e2e:start": "npm --prefix app-generator run test:e2e:start",
+    "test:e2e:cy:start": "npm --prefix app-generator run test:e2e:cy:start",
+    "test:e2e:cy:api": "npm --prefix app-generator run test:e2e:cy:api",
+    "lint": "npm --prefix app-generator run lint:prj",
+    "check:generated": "npm --prefix app-generator run check:generated",
+    "generate-code": "npm --prefix app-generator run prj:sync && npm --prefix app-generator run generate-code",
+    "cleanup": "npm --prefix app-generator run cleanup:all"
+  },
+  "devDependencies": {
+    "neonctl": "2.30.1"
+  }
+}
