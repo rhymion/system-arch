@@ -20,8 +20,32 @@ function parseParams(text: string | null): Record<string, number> {
   }
 }
 
-/** The stage as a StageConfig, or null when there is no such stage. */
-export async function loadStageConfig(db: Db, stageId: string): Promise<StageConfig | null> {
+/** The parts with these ids (unknown ids are left out), oldest first. */
+export async function loadParts(db: Pick<PrismaClient, 'part_type'>, ids: string[]): Promise<PartInfo[]> {
+  const partRows = await db.part_type.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    include: { connectable_to: { select: { id: true } } },
+    orderBy: { created_at: 'asc' },
+  });
+  return partRows.map((p) => ({
+    id: p.id,
+    code: p.code,
+    name: p.name,
+    roleText: p.role_text,
+    behaviorKind: p.behavior_kind,
+    params: parseParams(p.behavior_params),
+    monthlyCost: p.monthly_cost,
+    maxOutgoing: p.max_outgoing,
+    connectableTo: p.connectable_to.map((c) => c.id),
+    iconUrl: p.icon_id ? `/api/attachments/${p.icon_id}` : null,
+  }));
+}
+
+/**
+ * The stage as a StageConfig, or null when there is no such stage. `extraPartIds`: further
+ * parts to describe in `parts` (the parts of a board being checked against the stage).
+ */
+export async function loadStageConfig(db: Db, stageId: string, extraPartIds: string[] = []): Promise<StageConfig | null> {
   const stage = await db.stage.findUnique({
     where: { id: stageId },
     include: {
@@ -44,27 +68,11 @@ export async function loadStageConfig(db: Db, stageId: string): Promise<StageCon
       .map((e) => ({ from: nodeKeyById.get(e.from_node_id)!, to: nodeKeyById.get(e.to_node_id)! })),
   };
 
-  const partIds = new Set<string>([
+  const parts = await loadParts(db, [
     ...stage.available_parts.map((a) => a.part_type_id),
     ...preplaced.nodes.map((n) => n.partTypeId),
+    ...extraPartIds,
   ]);
-  const partRows = await db.part_type.findMany({
-    where: { id: { in: [...partIds] } },
-    include: { connectable_to: { select: { id: true } } },
-    orderBy: { created_at: 'asc' },
-  });
-  const parts: PartInfo[] = partRows.map((p) => ({
-    id: p.id,
-    code: p.code,
-    name: p.name,
-    roleText: p.role_text,
-    behaviorKind: p.behavior_kind,
-    params: parseParams(p.behavior_params),
-    monthlyCost: p.monthly_cost,
-    maxOutgoing: p.max_outgoing,
-    connectableTo: p.connectable_to.map((c) => c.id),
-    iconUrl: p.icon_id ? `/api/attachments/${p.icon_id}` : null,
-  }));
 
   return {
     stageId: stage.id,

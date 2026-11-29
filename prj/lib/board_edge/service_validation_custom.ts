@@ -7,23 +7,25 @@
 //   - the source part's max_outgoing is not exceeded;
 //   - no loop.
 //
-// Which parts may connect (part_connection_rule) is checked where players place parts — the
-// board editor and its save path (lib/user_draft/service_validation_custom.ts). It is not
-// checked here: the generated Cypress helpers create part types with no connection rules (the
-// helper_custom.ts hook cannot set a many-to-many), so the generated API specs could not create
-// a line at all.
+// Which parts may connect (part_connection_rule) is checked only on a board a stage uses (its
+// pre-placed board or a stage_check's board, lib/puzzle/stage_boards.ts), and where players
+// place parts (the board editor and lib/user_draft/service_validation_custom.ts). It is not
+// checked on other boards: the generated Cypress helpers create part types with no connection
+// rules (the helper_custom.ts hook cannot set a many-to-many) on boards no stage uses, so the
+// generated API specs could not create a line at all.
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
 import { AppError } from '@/lib/_errors';
 import { throwRuleIssue } from '@/lib/puzzle/rule_errors';
+import { issueAddedByBoardChange } from '@/lib/puzzle/stage_boards';
 
-type Tx = Pick<PrismaClient, 'board_node' | 'board_edge'>;
+type Tx = Pick<PrismaClient, 'stage' | 'part_type' | 'board' | 'board_node' | 'board_edge'>;
 
 export async function validateCustomRules(
   rawTx: unknown,
   data: Record<string, unknown>,
   currentId: string | null,
-  _prevRow: Record<string, unknown> | null,
+  prevRow: Record<string, unknown> | null,
   _actorId: string,
 ): Promise<void> {
   const tx = rawTx as Tx;
@@ -70,4 +72,20 @@ export async function validateCustomRules(
     seen.add(k);
     stack.push(...(next.get(k) ?? []));
   }
+
+  // The stage's rules, on a board a stage uses: the connection rules above all.
+  const issue = await issueAddedByBoardChange(tx, boardId, (layout, keyById) => {
+    const prevFrom = currentId && typeof prevRow?.from_node_id === 'string' ? keyById.get(prevRow.from_node_id) : undefined;
+    const prevTo = currentId && typeof prevRow?.to_node_id === 'string' ? keyById.get(prevRow.to_node_id) : undefined;
+    let removed = false;
+    const edges = layout.edges.filter((e) => {
+      if (!removed && e.from === prevFrom && e.to === prevTo) {
+        removed = true;
+        return false;
+      }
+      return true;
+    });
+    return { ...layout, edges: [...edges, { from: keyById.get(fromId) ?? fromId, to: keyById.get(toId) ?? toId }] };
+  });
+  if (issue) throwRuleIssue(issue, issue.code === 'tooManyOutgoing' ? 'from_node_id' : 'to_node_id');
 }
