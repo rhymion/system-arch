@@ -142,6 +142,29 @@ model user {
   notifications             notification[]      @relation("NotificationUser")
   created_app_settings      app_setting[]       @relation("AppSettingCreator")
   updated_app_settings      app_setting[]       @relation("AppSettingUpdater")
+  // ---- architecture puzzle ----
+  created_part_types           part_type[]           @relation("PartTypeCreator")
+  updated_part_types           part_type[]           @relation("PartTypeUpdater")
+  created_chapters             chapter[]             @relation("ChapterCreator")
+  updated_chapters             chapter[]             @relation("ChapterUpdater")
+  created_stages               stage[]               @relation("StageCreator")
+  updated_stages               stage[]               @relation("StageUpdater")
+  created_explanation_cards    explanation_card[]    @relation("ExplanationCardCreator")
+  updated_explanation_cards    explanation_card[]    @relation("ExplanationCardUpdater")
+  created_quizs                quiz[]                @relation("QuizCreator")
+  updated_quizs                quiz[]                @relation("QuizUpdater")
+  created_boards               board[]               @relation("BoardCreator")
+  updated_boards               board[]               @relation("BoardUpdater")
+  created_board_nodes          board_node[]          @relation("BoardNodeCreator")
+  updated_board_nodes          board_node[]          @relation("BoardNodeUpdater")
+  created_board_edges          board_edge[]          @relation("BoardEdgeCreator")
+  updated_board_edges          board_edge[]          @relation("BoardEdgeUpdater")
+  created_stage_checks         stage_check[]         @relation("StageCheckCreator")
+  updated_stage_checks         stage_check[]         @relation("StageCheckUpdater")
+  created_user_stage_progresss user_stage_progress[] @relation("UserStageProgressCreator")
+  updated_user_stage_progresss user_stage_progress[] @relation("UserStageProgressUpdater")
+  created_user_drafts          user_draft[]          @relation("UserDraftCreator")
+  updated_user_drafts          user_draft[]          @relation("UserDraftUpdater")
   anonymized_at             DateTime?            // Timestamp when PII was scrubbed (GDPR anonymization)
   invalidated_at            DateTime?            // Generic invalidate mechanism (cmd_564); set alongside anonymized_at by anonymizeUser()
 
@@ -533,6 +556,7 @@ model attachment {
   // "Direct Attachment FK". These are hand-written, not generator-injected
   // (validate_direct_attachment_reverse_fields checks them at generate time).
   user_image             user?      @relation("UserImage")
+  part_type_icon         part_type? @relation("PartTypeIcon")
   // Provenance, set once when the file is stored. `path` holds the opaque
   // storage key (a random UUID), never a URL. A row that is not linked to an
   // owner yet is readable only by its uploader; once linked, reads follow the
@@ -824,4 +848,430 @@ model VerificationToken {
   expires    DateTime
 
   @@unique([identifier, token])
+}
+
+// ============================================================
+// Architecture puzzle (spec/architecture-puzzle-er.md)
+//
+// Deviations from the ER diagram (generator constraints / built-ins):
+// - app_user / app_role / permission / role_permission -> built-in user / role / permission.
+// - created_by / updated_by -> built-in creator_id / updater_id.
+// - user_stage_progress.user_id / user_draft.user_id -> creator_id (the player who owns the row).
+// - bigint ids / composite PKs -> String cuid id + @@unique on the former PK columns.
+// - behavior_kind / traffic_pattern_kind / goal_kind ("fixed in code") -> native enums;
+//   their params_schema / value_type live in application code.
+// - json columns (params, traffic_params) -> String holding JSON text (the generator does not
+//   expose Prisma Json); validated against the kind's params_schema in service_validation.ts.
+// - part_connection_rule -> implicit self many-to-many on part_type.
+// - board / board_node get a `name` (display label for FK pickers and for naming a node in stage_event).
+// - Composite FK board_edge -> board_node(board_id, id), the stage_event target CHECK and the
+//   "exactly one correct quiz choice" partial unique index are not expressible here; they are
+//   checked in the application (service_validation.ts).
+// - part_type.code, stage(chapter_id, sort_order), stage.preplaced_board_id and
+//   board_node(board_id, col, row) are plain indexes, not unique: the generated Cypress
+//   helpers key each fixture row on one column only (name, else the unique key) and give
+//   every other unique column the same literal, so a 2nd unique key fails P2002 in the
+//   generated tests. Their uniqueness is checked in the application.
+// ============================================================
+
+enum BehaviorKind {
+  source
+  processor
+  balancer
+  cache
+  queue
+}
+
+enum TrafficPatternKind {
+  constant
+  spike
+}
+
+enum GoalKind {
+  success_rate
+  success_rate_after_event
+  max_monthly_cost
+  require_reach
+}
+
+enum StageStatus {
+  draft
+  published
+}
+
+enum StageEventType {
+  fail
+}
+
+enum BoardKind {
+  preplaced
+  check
+  draft
+  cleared
+}
+
+enum StageCheckExpected {
+  clear
+  fail
+}
+
+model part_type {
+  id                    String                  @id @default(cuid())
+  code                  String
+  name                  String
+  role_text             String
+  behavior_kind         BehaviorKind
+  // JSON text: capacity, hitRate, bufferSize ... (shape decided by behavior_kind)
+  behavior_params       String                  @default("{}")
+  monthly_cost          Int                     @default(0)
+  // NULL = unlimited
+  max_outgoing          Int?
+  // Icon image used when drawing architecture diagrams (direct attachment).
+  icon_id               String?                 @unique
+  icon                  attachment?             @relation("PartTypeIcon", fields: [icon_id], references: [id], onDelete: SetNull)
+  real_examples         part_type_real_example[]
+  // part_connection_rule: this part may connect to `connectable_to`
+  connectable_to        part_type[]             @relation("PartConnectionRule")
+  connectable_from      part_type[]             @relation("PartConnectionRule")
+  unlocked_stages       stage[]                 @relation("StageUnlockPartType")
+  stage_available_parts stage_available_part[]
+  stage_events          stage_event[]
+  stage_goals           stage_goal[]
+  board_nodes           board_node[]
+  created_at            DateTime                @default(now()) @db.Timestamptz(0)
+  updated_at            DateTime                @updatedAt @db.Timestamptz(0)
+  creator_id            String
+  creator               user                    @relation("PartTypeCreator", fields: [creator_id], references: [id])
+  updater_id            String
+  updater               user                    @relation("PartTypeUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([name])
+  @@index([monthly_cost])
+  // ER: UK(code) -- checked in the app (generated test fixtures cannot vary a 2nd unique column)
+  @@index([code])
+}
+
+model part_type_real_example {
+  id           String    @id @default(cuid())
+  part_type_id String
+  part_type    part_type @relation(fields: [part_type_id], references: [id], onDelete: Cascade)
+  label        String
+  sort_order   Int       @default(0)
+  created_at   DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime  @updatedAt @db.Timestamptz(0)
+
+  @@index([part_type_id])
+}
+
+model chapter {
+  id          String   @id @default(cuid())
+  sort_order  Int      @unique
+  title       String
+  description String?
+  stages      stage[]
+  created_at  DateTime @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user     @relation("ChapterCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user     @relation("ChapterUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([title])
+}
+
+model stage {
+  id                  String                 @id @default(cuid())
+  chapter_id          String
+  chapter             chapter                @relation(fields: [chapter_id], references: [id], onDelete: Restrict)
+  // order inside the chapter
+  sort_order          Int
+  // display code such as "1-1"
+  code                String                 @unique
+  title               String
+  story               String?
+  grid_cols           Int
+  grid_rows           Int
+  ticks               Int
+  traffic_pattern     TrafficPatternKind     @default(constant)
+  // JSON text: rps / baseRps, peakRps, startTick ...
+  traffic_params      String                 @default("{}")
+  unlock_part_type_id String?
+  unlock_part_type    part_type?             @relation("StageUnlockPartType", fields: [unlock_part_type_id], references: [id], onDelete: SetNull)
+  preplaced_board_id  String?
+  preplaced_board     board?                 @relation("StagePreplacedBoard", fields: [preplaced_board_id], references: [id], onDelete: SetNull)
+  status              StageStatus            @default(draft)
+  revision            Int                    @default(1)
+  available_parts     stage_available_part[]
+  events              stage_event[]
+  goals               stage_goal[]
+  checks              stage_check[]
+  explanation_card    explanation_card?
+  quiz                quiz?
+  progresses          user_stage_progress[]
+  drafts              user_draft[]
+  created_at          DateTime               @default(now()) @db.Timestamptz(0)
+  updated_at          DateTime               @updatedAt @db.Timestamptz(0)
+  creator_id          String
+  creator             user                   @relation("StageCreator", fields: [creator_id], references: [id])
+  updater_id          String
+  updater             user                   @relation("StageUpdater", fields: [updater_id], references: [id])
+
+  // ER: UK(chapter_id, sort_order) and UK(preplaced_board_id) -- checked in the app
+  @@index([chapter_id, sort_order])
+  @@index([unlock_part_type_id])
+  @@index([preplaced_board_id])
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([title])
+}
+
+model stage_available_part {
+  id           String    @id @default(cuid())
+  stage_id     String
+  stage        stage     @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  part_type_id String
+  part_type    part_type @relation(fields: [part_type_id], references: [id], onDelete: Restrict)
+  // upper limit including the pre-placed ones
+  max_count    Int       @default(1)
+  created_at   DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime  @updatedAt @db.Timestamptz(0)
+
+  @@unique([stage_id, part_type_id])
+  @@index([stage_id])
+  @@index([part_type_id])
+}
+
+model stage_event {
+  id                  String         @id @default(cuid())
+  stage_id            String
+  stage               stage          @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  tick                Int
+  event_type          StageEventType @default(fail)
+  // either (target_part_type_id + target_count) or target_node_id
+  target_part_type_id String?
+  target_part_type    part_type?     @relation(fields: [target_part_type_id], references: [id], onDelete: Restrict)
+  target_count        Int?
+  target_node_id      String?
+  target_node         board_node?    @relation(fields: [target_node_id], references: [id], onDelete: Restrict)
+  // NULL = never recovers
+  recover_at_tick     Int?
+  created_at          DateTime       @default(now()) @db.Timestamptz(0)
+  updated_at          DateTime       @updatedAt @db.Timestamptz(0)
+
+  @@index([stage_id])
+  @@index([target_part_type_id])
+  @@index([target_node_id])
+}
+
+model stage_goal {
+  id                  String     @id @default(cuid())
+  stage_id            String
+  stage               stage      @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  goal_kind           GoalKind
+  numeric_value       Decimal?   @db.Decimal(12, 4)
+  // used by require_reach
+  target_part_type_id String?
+  target_part_type    part_type? @relation(fields: [target_part_type_id], references: [id], onDelete: Restrict)
+  created_at          DateTime   @default(now()) @db.Timestamptz(0)
+  updated_at          DateTime   @updatedAt @db.Timestamptz(0)
+
+  @@unique([stage_id, goal_kind])
+  @@index([stage_id])
+  @@index([target_part_type_id])
+}
+
+model explanation_card {
+  id         String   @id @default(cuid())
+  stage_id   String   @unique
+  stage      stage    @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  title      String
+  content    String
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  creator_id String
+  creator    user     @relation("ExplanationCardCreator", fields: [creator_id], references: [id])
+  updater_id String
+  updater    user     @relation("ExplanationCardUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([title])
+}
+
+model quiz {
+  id          String        @id @default(cuid())
+  stage_id    String        @unique
+  stage       stage         @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  question    String
+  explanation String?
+  choices     quiz_choice[]
+  created_at  DateTime      @default(now()) @db.Timestamptz(0)
+  updated_at  DateTime      @updatedAt @db.Timestamptz(0)
+  creator_id  String
+  creator     user          @relation("QuizCreator", fields: [creator_id], references: [id])
+  updater_id  String
+  updater     user          @relation("QuizUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([question])
+}
+
+model quiz_choice {
+  id         String   @id @default(cuid())
+  quiz_id    String
+  quiz       quiz     @relation(fields: [quiz_id], references: [id], onDelete: Cascade)
+  sort_order Int      @default(0)
+  text       String
+  is_correct Boolean  @default(false)
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+
+  @@index([quiz_id])
+}
+
+model board {
+  id              String                @id @default(cuid())
+  name            String
+  kind            BoardKind
+  nodes           board_node[]
+  edges           board_edge[]
+  preplaced_stages stage[]              @relation("StagePreplacedBoard")
+  stage_check     stage_check?
+  user_draft      user_draft?
+  cleared_progresses user_stage_progress[]
+  created_at      DateTime              @default(now()) @db.Timestamptz(0)
+  updated_at      DateTime              @updatedAt @db.Timestamptz(0)
+  creator_id      String
+  creator         user                  @relation("BoardCreator", fields: [creator_id], references: [id])
+  updater_id      String
+  updater         user                  @relation("BoardUpdater", fields: [updater_id], references: [id])
+
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([name])
+}
+
+model board_node {
+  id           String        @id @default(cuid())
+  board_id     String
+  board        board         @relation(fields: [board_id], references: [id], onDelete: Cascade)
+  part_type_id String
+  part_type    part_type     @relation(fields: [part_type_id], references: [id], onDelete: Restrict)
+  // display label, e.g. "web-1" (used to name a node from stage_event)
+  name         String
+  col          Int
+  row          Int
+  locked       Boolean       @default(false)
+  edges_from   board_edge[]  @relation("BoardEdgeFrom")
+  edges_to     board_edge[]  @relation("BoardEdgeTo")
+  stage_events stage_event[]
+  created_at   DateTime      @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime      @updatedAt @db.Timestamptz(0)
+  creator_id   String
+  creator      user          @relation("BoardNodeCreator", fields: [creator_id], references: [id])
+  updater_id   String
+  updater      user          @relation("BoardNodeUpdater", fields: [updater_id], references: [id])
+
+  // ER: UK(board_id, col, row) -- checked in the app
+  @@index([board_id, col, row])
+  @@index([part_type_id])
+  @@index([creator_id])
+  @@index([updater_id])
+  @@index([name])
+}
+
+model board_edge {
+  id           String     @id @default(cuid())
+  board_id     String
+  board        board      @relation(fields: [board_id], references: [id], onDelete: Cascade)
+  from_node_id String
+  from_node    board_node @relation("BoardEdgeFrom", fields: [from_node_id], references: [id], onDelete: Cascade)
+  to_node_id   String
+  to_node      board_node @relation("BoardEdgeTo", fields: [to_node_id], references: [id], onDelete: Cascade)
+  created_at   DateTime   @default(now()) @db.Timestamptz(0)
+  updated_at   DateTime   @updatedAt @db.Timestamptz(0)
+  creator_id   String
+  creator      user       @relation("BoardEdgeCreator", fields: [creator_id], references: [id])
+  updater_id   String
+  updater      user       @relation("BoardEdgeUpdater", fields: [updater_id], references: [id])
+
+  @@unique([board_id, from_node_id, to_node_id])
+  @@index([board_id])
+  @@index([from_node_id])
+  @@index([to_node_id])
+  @@index([creator_id])
+  @@index([updater_id])
+}
+
+model stage_check {
+  id         String             @id @default(cuid())
+  stage_id   String
+  stage      stage              @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  board_id   String             @unique
+  board      board              @relation(fields: [board_id], references: [id], onDelete: Restrict)
+  expected   StageCheckExpected
+  note       String?
+  created_at DateTime           @default(now()) @db.Timestamptz(0)
+  updated_at DateTime           @updatedAt @db.Timestamptz(0)
+  creator_id String
+  creator    user               @relation("StageCheckCreator", fields: [creator_id], references: [id])
+  updater_id String
+  updater    user               @relation("StageCheckUpdater", fields: [updater_id], references: [id])
+
+  @@index([stage_id])
+  @@index([creator_id])
+  @@index([updater_id])
+}
+
+// One row per (player, stage). The player is creator_id.
+model user_stage_progress {
+  id                     String    @id @default(cuid())
+  stage_id               String
+  stage                  stage     @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  card_seen_at           DateTime? @db.Timestamptz(0)
+  cleared_at             DateTime? @db.Timestamptz(0)
+  best_cost              Int?
+  cleared_stage_revision Int?
+  cleared_board_id       String?
+  cleared_board          board?    @relation(fields: [cleared_board_id], references: [id], onDelete: SetNull)
+  created_at             DateTime  @default(now()) @db.Timestamptz(0)
+  updated_at             DateTime  @updatedAt @db.Timestamptz(0)
+  creator_id             String
+  creator                user      @relation("UserStageProgressCreator", fields: [creator_id], references: [id])
+  updater_id             String
+  updater                user      @relation("UserStageProgressUpdater", fields: [updater_id], references: [id])
+
+  @@unique([creator_id, stage_id])
+  @@index([creator_id])
+  @@index([stage_id])
+  @@index([cleared_board_id])
+  @@index([updater_id])
+  @@index([cleared_at])
+  @@index([best_cost])
+}
+
+// One draft board per (player, stage). The player is creator_id.
+model user_draft {
+  id         String   @id @default(cuid())
+  stage_id   String
+  stage      stage    @relation(fields: [stage_id], references: [id], onDelete: Cascade)
+  board_id   String   @unique
+  board      board    @relation(fields: [board_id], references: [id], onDelete: Restrict)
+  created_at DateTime @default(now()) @db.Timestamptz(0)
+  updated_at DateTime @updatedAt @db.Timestamptz(0)
+  creator_id String
+  creator    user     @relation("UserDraftCreator", fields: [creator_id], references: [id])
+  updater_id String
+  updater    user     @relation("UserDraftUpdater", fields: [updater_id], references: [id])
+
+  @@unique([creator_id, stage_id])
+  @@index([creator_id])
+  @@index([stage_id])
+  @@index([updater_id])
+  @@index([updated_at])
 }

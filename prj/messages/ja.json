@@ -1,0 +1,129 @@
+{
+  "EntityLabel": {
+    "board": "盤面",
+    "boardNode": "盤面の部品",
+    "boardEdge": "盤面の線",
+    "chapter": "章",
+    "explanationCard": "解説カード",
+    "partType": "部品",
+    "quiz": "クイズ",
+    "stage": "ステージ",
+    "stageCheck": "検証用構成",
+    "userDraft": "下書き",
+    "userStageProgress": "ステージ進捗"
+  },
+  "Nav": {
+    "board": "盤面",
+    "boardNode": "盤面の部品",
+    "boardEdge": "盤面の線",
+    "chapter": "章",
+    "explanationCard": "解説カード",
+    "partType": "部品",
+    "quiz": "クイズ",
+    "stage": "ステージ",
+    "stageCheck": "検証用構成",
+    "userDraft": "下書き",
+    "userStageProgress": "ステージ進捗",
+    "groups": {
+      "puzzle_content": "パズル教材",
+      "puzzle_board": "盤面",
+      "player_record": "プレイヤーの記録"
+    }
+  },
+  "Fields": {
+    "availableParts": "使える部品",
+    "behaviorKind": "動き方",
+    "bestCost": "最安コスト",
+    "board": "盤面",
+    "cardSeenAt": "解説カード閲覧日時",
+    "chapter": "章",
+    "checks": "検証用構成",
+    "choices": "選択肢",
+    "clearedAt": "クリア日時",
+    "clearedBoard": "クリア時の構成",
+    "clearedStageRevision": "クリア時のステージ版",
+    "code": "コード",
+    "content": "本文",
+    "col": "列",
+    "connectableFrom": "つなぎ元にできる部品",
+    "connectableTo": "つなぎ先にできる部品",
+    "edges": "線",
+    "eventType": "種類",
+    "events": "障害",
+    "expected": "期待結果",
+    "explanation": "解説",
+    "fromNode": "つなぎ元",
+    "goalKind": "条件の種類",
+    "goals": "クリア条件",
+    "gridCols": "列数",
+    "gridRows": "行数",
+    "icon": "アイコン",
+    "isCorrect": "正解",
+    "kind": "種類",
+    "label": "表示名",
+    "locked": "固定",
+    "maxCount": "上限数",
+    "maxOutgoing": "つなぎ先の上限",
+    "monthlyCost": "月額コスト（円）",
+    "nodes": "部品",
+    "note": "メモ",
+    "numericValue": "数値",
+    "behaviorParams": "パラメータ（JSON）",
+    "partType": "部品",
+    "preplacedBoard": "初期配置",
+    "question": "問題",
+    "realExamples": "実サービス例",
+    "recoverAtTick": "復旧tick",
+    "revision": "版",
+    "roleText": "役割",
+    "row": "行",
+    "sortOrder": "並び順",
+    "stage": "ステージ",
+    "stages": "ステージ",
+    "story": "ストーリー",
+    "targetCount": "対象数",
+    "targetNode": "対象の部品（名指し）",
+    "targetPartType": "対象の部品種類",
+    "text": "本文",
+    "tick": "tick",
+    "ticks": "tick数",
+    "toNode": "つなぎ先",
+    "trafficParams": "トラフィック設定（JSON）",
+    "trafficPattern": "トラフィック波形",
+    "unlockPartType": "解放する部品"
+  },
+  "BehaviorKind": {
+    "source": "発生源",
+    "processor": "処理",
+    "balancer": "振り分け",
+    "cache": "キャッシュ",
+    "queue": "キュー"
+  },
+  "TrafficPatternKind": {
+    "constant": "一定",
+    "spike": "スパイク"
+  },
+  "StageStatus": {
+    "draft": "下書き",
+    "published": "公開"
+  },
+  "StageEventType": {
+    "fail": "故障"
+  },
+  "GoalKind": {
+    "success_rate": "成功率",
+    "success_rate_after_event": "障害後の成功率",
+    "max_monthly_cost": "月額コスト上限",
+    "require_reach": "到達必須"
+  },
+  "BoardKind": {
+    "preplaced": "初期配置",
+    "check": "検証用",
+    "draft": "下書き",
+    "cleared": "クリア時"
+  },
+  "StageCheckExpected": {
+    "clear": "クリア",
+    "fail": "失敗"
+  }
+}

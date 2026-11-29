@@ -117,6 +117,15 @@ x-nav-groups:
   administration:
     order: 900
     icon: Settings
+  puzzle_content:
+    order: 100
+    icon: Widgets
+  puzzle_board:
+    order: 200
+    icon: AccountTree
+  player_record:
+    order: 300
+    icon: People
 
 definitions:
   user:
@@ -729,3 +738,601 @@ definitions:
       organization:
         $ref: "#/definitions/organization"
 
+  # ============================================================
+  # Architecture puzzle (spec/architecture-puzzle-er.md)
+  # Users / roles / permissions use the built-in user / role / permission.
+  # ============================================================
+  part_type:
+    x-nav:
+      parent: puzzle_content
+      order: 10
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-relationships:
+      connectable_to:
+        type: many-to-many
+        target: part_type
+      connectable_from:
+        type: many-to-many
+        target: part_type
+    x-import-key: [code]
+    x-display:
+      table:
+        - name:
+            primary: true
+            width: 200
+        - code:
+            width: 150
+        - behavior_kind:
+            width: 120
+        - monthly_cost:
+            width: 120
+    properties:
+      code: {}
+      name: {}
+      role_text: {}
+      behavior_kind:
+        enum: [source, processor, balancer, cache, queue]
+      # JSON text; shape is decided by behavior_kind (validated in service_validation.ts)
+      behavior_params:
+        default: "{}"
+        x-ui:
+          rows: 4
+      monthly_cost:
+        default: 0
+        minimum: 0
+      max_outgoing:
+        minimum: 0
+      # Icon image for drawing architecture diagrams
+      icon_id:
+        x-relationship:
+          target: attachment
+          type: direct
+      real_examples:
+        type: array
+        items:
+          $ref: "#/definitions/part_type_real_example"
+      connectable_to:
+        type: array
+        x-outputType: list
+        items:
+          $ref: "#/definitions/part_type"
+      connectable_from:
+        type: array
+        x-outputType: list
+        items:
+          $ref: "#/definitions/part_type"
+    required:
+      - real_examples
+      - connectable_to
+      - connectable_from
+
+  part_type_real_example:
+    properties:
+      part_type_id:
+        x-relationship: {}
+      label: {}
+      sort_order:
+        default: 0
+
+  chapter:
+    x-nav:
+      parent: puzzle_content
+      order: 20
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-relationships:
+      stages:
+        type: one-to-many
+        target: stage
+        labelField: title
+    # No x-import-key: an integer natural key (sort_order) makes the generated
+    # CSV import route fail, and title is not unique -- chapter is export-only.
+    x-display:
+      table:
+        - title:
+            primary: true
+            width: 250
+        - sort_order:
+            width: 100
+    properties:
+      sort_order: {}
+      title: {}
+      description:
+        x-ui:
+          rows: 4
+      stages:
+        type: array
+        x-outputType: list
+        items:
+          $ref: "#/definitions/stage"
+    required:
+      - stages
+
+  stage:
+    x-nav:
+      parent: puzzle_content
+      order: 30
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-relationships:
+      checks:
+        type: one-to-many
+        target: stage_check
+        labelField: expected
+    x-import-key: [code]
+    x-display:
+      table:
+        - code:
+            primary: true
+            width: 100
+        - title:
+            width: 250
+        - chapter:
+            width: 200
+        - status:
+            width: 100
+    properties:
+      chapter_id:
+        x-relationship:
+          labelField: title
+      sort_order: {}
+      code: {}
+      title: {}
+      story:
+        x-ui:
+          rows: 6
+      grid_cols:
+        minimum: 1
+      grid_rows:
+        minimum: 1
+      ticks:
+        minimum: 1
+      traffic_pattern:
+        enum: [constant, spike]
+        default: constant
+      # JSON text; shape is decided by traffic_pattern (validated in service_validation.ts)
+      traffic_params:
+        default: "{}"
+        x-ui:
+          rows: 4
+      unlock_part_type_id:
+        x-relationship:
+          labelField: name
+      preplaced_board_id:
+        x-relationship:
+          labelField: name
+      status:
+        enum: [draft, published]
+        default: draft
+      revision:
+        default: 1
+        minimum: 1
+      chapter:
+        $ref: "#/definitions/chapter"
+      unlock_part_type:
+        $ref: "#/definitions/part_type"
+      preplaced_board:
+        $ref: "#/definitions/board"
+      available_parts:
+        type: array
+        items:
+          $ref: "#/definitions/stage_available_part"
+      events:
+        type: array
+        items:
+          $ref: "#/definitions/stage_event"
+      goals:
+        type: array
+        items:
+          $ref: "#/definitions/stage_goal"
+      checks:
+        type: array
+        x-outputType: list
+        items:
+          $ref: "#/definitions/stage_check"
+    required:
+      - available_parts
+      - events
+      - goals
+      - checks
+
+  stage_available_part:
+    properties:
+      stage_id:
+        x-relationship:
+          labelField: code
+      part_type_id:
+        x-relationship:
+          labelField: name
+      max_count:
+        default: 1
+        minimum: 0
+
+  stage_event:
+    properties:
+      stage_id:
+        x-relationship:
+          labelField: code
+      tick:
+        minimum: 0
+      event_type:
+        enum: [fail]
+        default: fail
+      target_part_type_id:
+        x-relationship:
+          target: part_type
+          labelField: name
+      target_count:
+        minimum: 1
+      target_node_id:
+        x-relationship:
+          target: board_node
+          labelField: name
+      recover_at_tick:
+        minimum: 0
+
+  stage_goal:
+    properties:
+      stage_id:
+        x-relationship:
+          labelField: code
+      goal_kind:
+        enum: [success_rate, success_rate_after_event, max_monthly_cost, require_reach]
+      numeric_value: {}
+      target_part_type_id:
+        x-relationship:
+          target: part_type
+          labelField: name
+
+  explanation_card:
+    x-nav:
+      parent: puzzle_content
+      order: 40
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-display:
+      table:
+        - title:
+            primary: true
+            width: 250
+        - stage:
+            width: 100
+    properties:
+      stage_id:
+        x-relationship:
+          type: one-to-one
+          target: stage
+          labelField: code
+      title: {}
+      content:
+        x-ui:
+          rows: 8
+      stage:
+        $ref: "#/definitions/stage"
+
+  quiz:
+    x-nav:
+      parent: puzzle_content
+      order: 50
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-display:
+      table:
+        - question:
+            primary: true
+            width: 300
+        - stage:
+            width: 100
+    properties:
+      stage_id:
+        x-relationship:
+          type: one-to-one
+          target: stage
+          labelField: code
+      question: {}
+      explanation:
+        x-ui:
+          rows: 4
+      stage:
+        $ref: "#/definitions/stage"
+      choices:
+        type: array
+        items:
+          $ref: "#/definitions/quiz_choice"
+    required:
+      - choices
+
+  quiz_choice:
+    properties:
+      quiz_id:
+        x-relationship:
+          labelField: question
+      sort_order:
+        default: 0
+      text: {}
+      is_correct:
+        default: false
+
+  board:
+    x-nav:
+      parent: puzzle_board
+      order: 10
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-display:
+      table:
+        - name:
+            primary: true
+            width: 250
+        - kind:
+            width: 120
+    properties:
+      name: {}
+      kind:
+        enum: [preplaced, check, draft, cleared]
+      nodes:
+        type: array
+        x-outputType: 'None'
+        items:
+          $ref: "#/definitions/board_node"
+    required:
+      - nodes
+
+  board_node:
+    x-nav:
+      parent: puzzle_board
+      order: 20
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: true
+    x-display:
+      table:
+        - name:
+            primary: true
+            width: 150
+        - board:
+            width: 200
+        - part_type:
+            width: 150
+    properties:
+      board_id:
+        x-relationship:
+          labelField: name
+      part_type_id:
+        x-relationship:
+          labelField: name
+      name: {}
+      col:
+        minimum: 0
+      row:
+        minimum: 0
+      locked:
+        default: false
+      board:
+        $ref: "#/definitions/board"
+      part_type:
+        $ref: "#/definitions/part_type"
+
+  board_edge:
+    x-nav:
+      parent: puzzle_board
+      order: 25
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: false
+    x-display:
+      table:
+        - from_node:
+            primary: true
+            width: 150
+        - to_node:
+            width: 150
+        - board:
+            width: 200
+    properties:
+      board_id:
+        x-relationship:
+          labelField: name
+      from_node_id:
+        x-relationship:
+          target: board_node
+          labelField: name
+      to_node_id:
+        x-relationship:
+          target: board_node
+          labelField: name
+      board:
+        $ref: "#/definitions/board"
+      from_node:
+        $ref: "#/definitions/board_node"
+      to_node:
+        $ref: "#/definitions/board_node"
+
+  stage_check:
+    x-nav:
+      parent: puzzle_board
+      order: 30
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: false
+    x-display:
+      table:
+        - expected:
+            primary: true
+            width: 100
+        - stage:
+            width: 100
+        - board:
+            width: 200
+    properties:
+      stage_id:
+        x-relationship:
+          labelField: code
+      board_id:
+        x-relationship:
+          type: one-to-one
+          target: board
+          labelField: name
+      expected:
+        enum: [clear, fail]
+      note: {}
+      stage:
+        $ref: "#/definitions/stage"
+      board:
+        $ref: "#/definitions/board"
+
+  # One row per (player, stage); the player is creator_id.
+  user_stage_progress:
+    x-nav:
+      parent: player_record
+      order: 10
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: false
+    # Players see only their own rows through role permissions (grant the player
+    # role Creator-scoped access). x-self-only is not used: the generated API spec
+    # does not account for it (tests 4.4 / 4.5 / 7.3 / 7.4 expect 200/403, not 404).
+    x-display:
+      table:
+        - stage:
+            primary: true
+            width: 100
+        - cleared_at:
+            width: 180
+        - best_cost:
+            width: 120
+    properties:
+      stage_id:
+        x-relationship:
+          labelField: code
+      card_seen_at:
+        format: date-time
+      cleared_at:
+        format: date-time
+      best_cost:
+        minimum: 0
+      cleared_stage_revision:
+        minimum: 1
+      cleared_board_id:
+        x-relationship:
+          labelField: name
+      stage:
+        $ref: "#/definitions/stage"
+      cleared_board:
+        $ref: "#/definitions/board"
+
+  # One draft board per (player, stage); the player is creator_id.
+  user_draft:
+    x-nav:
+      parent: player_record
+      order: 20
+    x-generate:
+      list: true
+      view: true
+      new: true
+      edit: true
+      delete: true
+      invalidate: false
+      api: true
+      test: true
+      search: false
+    # Players see only their own rows through role permissions (grant the player
+    # role Creator-scoped access). x-self-only is not used: the generated API spec
+    # does not account for it (tests 4.4 / 4.5 / 7.3 / 7.4 expect 200/403, not 404).
+    x-display:
+      table:
+        - stage:
+            primary: true
+            width: 100
+        - board:
+            width: 200
+    properties:
+      stage_id:
+        x-relationship:
+          labelField: code
+      board_id:
+        x-relationship:
+          type: one-to-one
+          target: board
+          labelField: name
+      stage:
+        $ref: "#/definitions/stage"
+      board:
+        $ref: "#/definitions/board"
