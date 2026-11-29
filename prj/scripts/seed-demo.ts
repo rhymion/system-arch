@@ -1,4 +1,4 @@
-// Demo data for the architecture puzzle (spec/architecture-puzzle-er.md).
+// Demo data for the architecture puzzle (spec/requirements.md, spec/architecture-puzzle-er.md).
 //
 // Usage (after db:seed-baseline, which creates the tenant, the admin and the
 // Administrator / Creator roles this script builds on):
@@ -10,14 +10,18 @@
 //     (read the content, create own progress / drafts / boards) and Creator
 //     (read / update / delete the rows a user created);
 //   - two demo users: editor@example.com and player@example.com (password123);
-//   - 7 parts, 3 chapters, 6 stages with boards, events, goals, explanation
-//     cards, quizzes and check boards;
+//   - the parts of requirements §5 and the 3 chapters / 10 stages of requirements §9, with
+//     pre-placed boards, failure events, goals, unlock cards, quizzes and check boards
+//     (one configuration that clears and one that does not, per stage). The content itself
+//     lives in lib/puzzle/demo_stages.ts, which lib/puzzle/demo_stages.test.ts checks against
+//     the simulation;
 //   - one cleared stage and one draft for the demo player.
 //
 // Idempotent: every row is found by its natural key (part code, chapter
 // sort_order, stage code, board name, user email) and updated in place; the
 // children of a demo stage / board are replaced on each run. Rows that are not
-// part of the demo are never touched.
+// part of the demo are never touched, except demo rows an earlier version of this
+// script wrote (OBSOLETE_PART_CODES, stages missing from DEMO_STAGES are left alone).
 //
 // Refuses to run with NODE_ENV=production: the demo users have a well-known
 // password.
@@ -25,16 +29,15 @@ import path from 'node:path';
 import { loadEnvConfig } from '@next/env';
 loadEnvConfig(path.resolve(process.cwd()), process.env.NODE_ENV !== 'production');
 import { PrismaClient } from '@/app/generated/prisma/client';
-import type {
-  BehaviorKind,
-  BoardKind,
-  GoalKind,
-  StageCheckExpected,
-  TrafficPatternKind,
-} from '@/app/generated/prisma/client';
+import type { BoardKind } from '@/app/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { hashPassword } from '../lib/auth/bcrypt-cost';
 import { pinSslModeVerifyFull } from '../lib/db-url';
+import { DEMO_CHAPTERS, DEMO_PARTS, DEMO_STAGES, GRID_COLS, GRID_ROWS, TICKS, toLayout } from '../lib/puzzle/demo_stages';
+import type { DemoStage } from '../lib/puzzle/demo_stages';
+import { serializeLayout } from '../lib/puzzle/layout';
+import { syncDraftBoard } from '../lib/puzzle/board_sync';
+import type { Layout } from '../lib/puzzle/types';
 
 if (process.env.NODE_ENV === 'production') {
   throw new Error('seed-demo: refusing to run with NODE_ENV=production (demo users have a well-known password).');
@@ -51,6 +54,8 @@ const prisma = new PrismaClient({
 });
 
 const DEMO_PASSWORD = 'password123';
+/** Part codes an earlier version of this script seeded; removed when nothing uses them any more. */
+const OBSOLETE_PART_CODES = ['client'];
 
 // ── Permissions ──────────────────────────────────────────────────────────────
 
@@ -140,63 +145,18 @@ async function upsertDemoUser(email: string, name: string, roleId: string, actor
   });
 }
 
-// ── Parts ────────────────────────────────────────────────────────────────────
-
-type PartDef = {
-  code: string;
-  name: string;
-  role_text: string;
-  behavior_kind: BehaviorKind;
-  params: Record<string, number>;
-  monthly_cost: number;
-  max_outgoing: number | null;
-  examples: string[];
-  connectsTo: string[];
-};
-
-const PARTS: PartDef[] = [
-  {
-    code: 'client', name: 'クライアント', role_text: 'リクエストを送ってくる利用者',
-    behavior_kind: 'source', params: {}, monthly_cost: 0, max_outgoing: 1,
-    examples: ['ブラウザ', 'スマホアプリ'], connectsTo: ['load_balancer', 'webserver', 'cache'],
-  },
-  {
-    code: 'load_balancer', name: 'ロードバランサー', role_text: 'リクエストを複数のサーバーに振り分ける',
-    behavior_kind: 'balancer', params: { capacity: 1000 }, monthly_cost: 3000, max_outgoing: null,
-    examples: ['ALB', 'Cloud Load Balancing', 'nginx'], connectsTo: ['webserver'],
-  },
-  {
-    code: 'webserver', name: 'Webサーバー', role_text: 'リクエストを処理して応答を返す',
-    behavior_kind: 'processor', params: { capacity: 100 }, monthly_cost: 5000, max_outgoing: 3,
-    examples: ['EC2', 'Cloud Run', 'App Service'], connectsTo: ['cache', 'queue', 'database'],
-  },
-  {
-    code: 'cache', name: 'キャッシュ', role_text: 'よく使う結果を覚えておき、後ろへの負荷を減らす',
-    behavior_kind: 'cache', params: { capacity: 500, hitRate: 0.6 }, monthly_cost: 4000, max_outgoing: 1,
-    examples: ['ElastiCache', 'Memorystore', 'Redis'], connectsTo: ['webserver', 'database'],
-  },
-  {
-    code: 'queue', name: 'キュー', role_text: 'リクエストをためておき、後ろのペースで流す',
-    behavior_kind: 'queue', params: { capacity: 200, bufferSize: 1000 }, monthly_cost: 2000, max_outgoing: 1,
-    examples: ['SQS', 'Pub/Sub', 'RabbitMQ'], connectsTo: ['database'],
-  },
-  {
-    code: 'database', name: 'データベース', role_text: 'データを保存し、問い合わせに答える',
-    behavior_kind: 'processor', params: { capacity: 150 }, monthly_cost: 8000, max_outgoing: 0,
-    examples: ['RDS', 'Cloud SQL', 'PostgreSQL'], connectsTo: [],
-  },
-];
+// ── Parts (requirements §5) ──────────────────────────────────────────────────
 
 async function seedParts(actorId: string): Promise<Map<string, string>> {
   const ids = new Map<string, string>();
-  for (const part of PARTS) {
+  for (const part of DEMO_PARTS) {
     const data = {
       name: part.name,
-      role_text: part.role_text,
-      behavior_kind: part.behavior_kind,
+      role_text: part.roleText,
+      behavior_kind: part.behaviorKind,
       behavior_params: JSON.stringify(part.params),
-      monthly_cost: part.monthly_cost,
-      max_outgoing: part.max_outgoing,
+      monthly_cost: part.monthlyCost,
+      max_outgoing: part.maxOutgoing,
       updater_id: actorId,
     };
     // part_type.code is not unique in the DB (see prisma/schema.prisma), so find-then-write.
@@ -207,12 +167,14 @@ async function seedParts(actorId: string): Promise<Map<string, string>> {
     ids.set(part.code, row.id);
 
     await prisma.part_type_real_example.deleteMany({ where: { part_type_id: row.id } });
-    await prisma.part_type_real_example.createMany({
-      data: part.examples.map((label, i) => ({ part_type_id: row.id, label, sort_order: i + 1 })),
-    });
+    if (part.examples.length) {
+      await prisma.part_type_real_example.createMany({
+        data: part.examples.map((label, i) => ({ part_type_id: row.id, label, sort_order: i + 1 })),
+      });
+    }
   }
   // Connection rules need every part to exist first.
-  for (const part of PARTS) {
+  for (const part of DEMO_PARTS) {
     await prisma.part_type.update({
       where: { id: ids.get(part.code)! },
       data: { connectable_to: { set: part.connectsTo.map((code) => ({ id: ids.get(code)! })) } },
@@ -221,330 +183,180 @@ async function seedParts(actorId: string): Promise<Map<string, string>> {
   return ids;
 }
 
+/** Remove parts an earlier demo seeded, once no board, stage or rule refers to them. */
+async function removeObsoleteParts() {
+  for (const code of OBSOLETE_PART_CODES) {
+    const rows = await prisma.part_type.findMany({
+      where: {
+        code,
+        board_nodes: { none: {} },
+        unlocked_stages: { none: {} },
+        stage_available_parts: { none: {} },
+        stage_events: { none: {} },
+        stage_goals: { none: {} },
+      },
+      select: { id: true },
+    });
+    for (const { id } of rows) {
+      await prisma.part_type.update({ where: { id }, data: { connectable_to: { set: [] }, connectable_from: { set: [] } } });
+      await prisma.part_type.delete({ where: { id } });
+    }
+  }
+}
+
 // ── Boards ───────────────────────────────────────────────────────────────────
 
-type NodeDef = { name: string; part: string; col: number; row: number; locked?: boolean };
-type BoardDef = { name: string; kind: BoardKind; nodes: NodeDef[]; edges: [string, string][] };
-
-/** Find (by name + kind) or create a board, then replace its nodes and edges. Returns node ids by name. */
-async function writeBoard(def: BoardDef, parts: Map<string, string>, actorId: string) {
-  const existing = await prisma.board.findFirst({ where: { name: def.name, kind: def.kind, creator_id: actorId } });
+/** Find (by name + kind + owner) or create a board, then replace its nodes and edges with `layout`. */
+async function writeBoard(name: string, kind: BoardKind, layout: Layout, actorId: string) {
+  const existing = await prisma.board.findFirst({ where: { name, kind, creator_id: actorId } });
   const board = existing
     ? await prisma.board.update({ where: { id: existing.id }, data: { updater_id: actorId } })
-    : await prisma.board.create({ data: { name: def.name, kind: def.kind, creator_id: actorId, updater_id: actorId } });
+    : await prisma.board.create({ data: { name, kind, creator_id: actorId, updater_id: actorId } });
 
   // Edges cascade with their nodes; a stage_event naming a node must be removed first (onDelete: Restrict).
   await prisma.stage_event.deleteMany({ where: { target_node: { board_id: board.id } } });
   await prisma.board_node.deleteMany({ where: { board_id: board.id } });
 
   const nodeIds = new Map<string, string>();
-  for (const node of def.nodes) {
+  for (const n of layout.nodes) {
     const created = await prisma.board_node.create({
       data: {
         board_id: board.id,
-        part_type_id: parts.get(node.part)!,
-        name: node.name,
-        col: node.col,
-        row: node.row,
-        locked: node.locked ?? false,
+        part_type_id: n.partTypeId,
+        name: n.key,
+        col: n.col,
+        row: n.row,
+        locked: n.locked ?? false,
         creator_id: actorId,
         updater_id: actorId,
       },
     });
-    nodeIds.set(node.name, created.id);
+    nodeIds.set(n.key, created.id);
   }
-  for (const [from, to] of def.edges) {
-    await prisma.board_edge.create({
-      data: {
+  if (layout.edges.length) {
+    await prisma.board_edge.createMany({
+      data: layout.edges.map((e) => ({
         board_id: board.id,
-        from_node_id: nodeIds.get(from)!,
-        to_node_id: nodeIds.get(to)!,
+        from_node_id: nodeIds.get(e.from)!,
+        to_node_id: nodeIds.get(e.to)!,
         creator_id: actorId,
         updater_id: actorId,
-      },
+      })),
     });
   }
   return { board, nodeIds };
 }
 
-// ── Chapters and stages ──────────────────────────────────────────────────────
+// ── Chapters and stages (requirements §3, §9) ────────────────────────────────
 
-const CHAPTERS = [
-  { sort_order: 1, title: 'はじめての構成', description: 'Webサーバーとデータベースをつなぎ、リクエストが届く道を作る。' },
-  { sort_order: 2, title: '負荷に耐える', description: '振り分け・キャッシュ・キューで、増えたリクエストをさばく。' },
-  { sort_order: 3, title: '障害に備える', description: '部品が落ちてもサービスを止めない構成を考える。' },
-];
+async function seedStage(s: DemoStage, chapterId: string, parts: Map<string, string>, actorId: string) {
+  const partId = (code: string) => {
+    const id = parts.get(code);
+    if (!id) throw new Error(`seed-demo: stage ${s.code} refers to unknown part ${code}`);
+    return id;
+  };
+  const { board: preplaced, nodeIds } = await writeBoard(`${s.code} 初期配置`, 'preplaced', toLayout(s.preplaced, null, partId), actorId);
 
-type StageDef = {
-  chapter: number;
-  sort_order: number;
-  code: string;
-  title: string;
-  story: string;
-  grid: [number, number];
-  ticks: number;
-  traffic_pattern: TrafficPatternKind;
-  traffic_params: Record<string, number>;
-  unlock: string | null;
-  preplaced: Omit<BoardDef, 'name' | 'kind'>;
-  available: [string, number][];
-  events?: { tick: number; node?: string; part?: string; count?: number; recover_at_tick?: number }[];
-  goals: { kind: GoalKind; value?: number; part?: string }[];
-  card: { title: string; content: string };
-  quiz?: { question: string; explanation: string; choices: [string, boolean][] };
-  checks?: { expected: StageCheckExpected; note: string; board: Omit<BoardDef, 'name' | 'kind'> }[];
-};
+  const data = {
+    chapter_id: chapterId,
+    sort_order: s.sortOrder,
+    title: s.title,
+    story: s.story,
+    grid_cols: GRID_COLS,
+    grid_rows: GRID_ROWS,
+    ticks: TICKS,
+    traffic_pattern: s.traffic.pattern,
+    traffic_params: JSON.stringify(s.traffic.params),
+    unlock_part_type_id: s.unlock ? partId(s.unlock) : null,
+    preplaced_board_id: preplaced.id,
+    status: 'published' as const,
+    updater_id: actorId,
+  };
+  const stage = await prisma.stage.upsert({
+    where: { code: s.code },
+    update: data,
+    create: { ...data, code: s.code, revision: 1, creator_id: actorId },
+  });
 
-const CLIENT: NodeDef = { name: 'client', part: 'client', col: 0, row: 1, locked: true };
+  await prisma.stage_available_part.deleteMany({ where: { stage_id: stage.id } });
+  await prisma.stage_available_part.createMany({
+    data: Object.entries(s.available).map(([code, max_count]) => ({ stage_id: stage.id, part_type_id: partId(code), max_count })),
+  });
 
-const STAGES: StageDef[] = [
-  {
-    chapter: 1, sort_order: 1, code: '1-1', title: 'リクエストを受け止める',
-    story: 'お店のサイトを公開したい。まずはリクエストを処理するWebサーバーを1台置こう。',
-    grid: [5, 3], ticks: 60, traffic_pattern: 'constant', traffic_params: { rps: 50 },
-    unlock: 'webserver',
-    preplaced: { nodes: [CLIENT], edges: [] },
-    available: [['client', 1], ['webserver', 1]],
-    goals: [{ kind: 'success_rate', value: 95 }],
-    card: {
-      title: 'Webサーバー',
-      content: 'Webサーバーはリクエストを受け取り、処理して応答を返す。1台がさばける量（capacity）を超えると、あふれた分は失敗する。',
-    },
-    quiz: {
-      question: 'Webサーバーの capacity が 100 rps のとき、150 rps が来たらどうなる？',
-      explanation: 'さばけるのは 100 rps まで。残りの 50 rps は失敗として数えられる。',
-      choices: [['50 rps 分が失敗する', true], ['すべて成功する', false], ['すべて失敗する', false]],
-    },
-    checks: [
-      {
-        expected: 'clear', note: 'Webサーバーにつなげばクリア',
-        board: { nodes: [CLIENT, { name: 'web-1', part: 'webserver', col: 2, row: 1 }], edges: [['client', 'web-1']] },
+  await prisma.stage_event.deleteMany({ where: { stage_id: stage.id } });
+  for (const e of s.events) {
+    await prisma.stage_event.create({
+      data: {
+        stage_id: stage.id,
+        tick: e.tick,
+        event_type: 'fail',
+        // Either a named pre-placed node or a part type + count, never both.
+        target_node_id: e.node ? nodeIds.get(e.node)! : null,
+        target_part_type_id: e.node ? null : partId(e.part!),
+        target_count: e.node ? null : (e.count ?? 1),
+        recover_at_tick: e.recoverAt ?? null,
       },
-      { expected: 'fail', note: '何もつながなければ失敗', board: { nodes: [CLIENT], edges: [] } },
-    ],
-  },
-  {
-    chapter: 1, sort_order: 2, code: '1-2', title: 'データを保存する',
-    story: '注文を記録したい。Webサーバーの後ろにデータベースを置いて、注文が保存されるようにしよう。',
-    grid: [6, 3], ticks: 60, traffic_pattern: 'constant', traffic_params: { rps: 60 },
-    unlock: 'database',
-    preplaced: { nodes: [CLIENT], edges: [] },
-    available: [['client', 1], ['webserver', 1], ['database', 1]],
-    goals: [{ kind: 'success_rate', value: 95 }, { kind: 'require_reach', part: 'database' }],
-    card: {
-      title: 'データベース',
-      content: 'データベースはデータを保存し、問い合わせに答える。Webサーバーが受けたリクエストのうち、保存や検索が必要なものがここまで届く。',
-    },
-    checks: [
-      {
-        expected: 'clear', note: 'client → web → db',
-        board: {
-          nodes: [CLIENT, { name: 'web-1', part: 'webserver', col: 2, row: 1 }, { name: 'db', part: 'database', col: 4, row: 1 }],
-          edges: [['client', 'web-1'], ['web-1', 'db']],
-        },
-      },
-    ],
-  },
-  {
-    chapter: 2, sort_order: 1, code: '2-1', title: 'サーバーを増やす',
-    story: 'セールで利用者が増えた。1台では足りない。ロードバランサーで複数のWebサーバーに振り分けよう。',
-    grid: [6, 4], ticks: 60, traffic_pattern: 'constant', traffic_params: { rps: 250 },
-    unlock: 'load_balancer',
-    preplaced: {
-      nodes: [CLIENT, { name: 'db', part: 'database', col: 5, row: 1, locked: true }],
-      edges: [],
-    },
-    available: [['client', 1], ['load_balancer', 1], ['webserver', 3], ['database', 1]],
-    goals: [{ kind: 'success_rate', value: 95 }, { kind: 'max_monthly_cost', value: 30000 }],
-    card: {
-      title: 'ロードバランサー',
-      content: 'ロードバランサーはリクエストを後ろの複数のサーバーに分ける。サーバーを足すだけで、さばける量を増やせる（水平スケール）。',
-    },
-    quiz: {
-      question: '250 rps を capacity 100 のWebサーバーでさばくには、最低何台必要？',
-      explanation: '100 × 3 = 300 ≥ 250 なので 3 台。2 台では 200 rps までしかさばけない。',
-      choices: [['2台', false], ['3台', true], ['5台', false]],
-    },
-  },
-  {
-    chapter: 2, sort_order: 2, code: '2-2', title: 'キャッシュで軽くする',
-    story: '同じ商品ページばかり見られている。キャッシュで答えを覚えておき、データベースの負荷を減らそう。',
-    grid: [7, 4], ticks: 80, traffic_pattern: 'spike',
-    traffic_params: { baseRps: 100, peakRps: 300, startTick: 30, durationTicks: 20 },
-    unlock: 'cache',
-    preplaced: { nodes: [CLIENT], edges: [] },
-    available: [['client', 1], ['load_balancer', 1], ['webserver', 2], ['cache', 1], ['database', 1]],
-    goals: [{ kind: 'success_rate', value: 90 }, { kind: 'require_reach', part: 'database' }],
-    card: {
-      title: 'キャッシュ',
-      content: 'キャッシュは一度返した結果を覚えておく。当たった分（hitRate）は後ろの部品に行かずに返せるので、後ろの負荷が下がる。',
-    },
-  },
-  {
-    chapter: 2, sort_order: 3, code: '2-3', title: 'キューでならす',
-    story: '注文が一気に来るとデータベースが追いつかない。キューにためて、データベースのペースで書き込もう。',
-    grid: [7, 4], ticks: 80, traffic_pattern: 'spike',
-    traffic_params: { baseRps: 80, peakRps: 400, startTick: 20, durationTicks: 10 },
-    unlock: 'queue',
-    preplaced: {
-      nodes: [CLIENT, { name: 'db', part: 'database', col: 6, row: 1, locked: true }],
-      edges: [],
-    },
-    available: [['client', 1], ['load_balancer', 1], ['webserver', 3], ['queue', 1], ['database', 1]],
-    goals: [{ kind: 'success_rate', value: 90 }, { kind: 'require_reach', part: 'database' }],
-    card: {
-      title: 'キュー',
-      content: 'キューは来たリクエストをためておき、後ろがさばける速さで流す。一時的な山（スパイク）を、時間をずらしてさばける。',
-    },
-  },
-  {
-    chapter: 3, sort_order: 1, code: '3-1', title: '1台落ちても止めない',
-    story: 'Webサーバーの1台が突然止まった。それでもサービスを続けられる構成にしよう。',
-    grid: [7, 4], ticks: 80, traffic_pattern: 'constant', traffic_params: { rps: 150 },
-    unlock: null,
-    preplaced: {
-      nodes: [
-        CLIENT,
-        { name: 'lb', part: 'load_balancer', col: 1, row: 1, locked: true },
-        { name: 'web-1', part: 'webserver', col: 3, row: 0, locked: true },
-        { name: 'web-2', part: 'webserver', col: 3, row: 2 },
-        { name: 'db', part: 'database', col: 5, row: 1, locked: true },
-      ],
-      edges: [['client', 'lb'], ['lb', 'web-1'], ['lb', 'web-2'], ['web-1', 'db'], ['web-2', 'db']],
-    },
-    available: [['client', 1], ['load_balancer', 1], ['webserver', 4], ['cache', 1], ['database', 1]],
-    events: [{ tick: 30, node: 'web-1' }],
-    goals: [{ kind: 'success_rate_after_event', value: 90 }],
-    card: {
-      title: '冗長化',
-      content: '同じ役割の部品を複数並べておくと、1台が落ちても残りで動き続けられる。落ちた分を残りでさばけるだけの余裕を持たせるのがポイント。',
-    },
-    quiz: {
-      question: '150 rps を capacity 100 のWebサーバーでさばく。1台落ちても成功率を保つには何台並べる？',
-      explanation: '1台落ちた後に 150 rps をさばくには 2 台（200 rps）残っている必要がある。だから 3 台。',
-      choices: [['2台', false], ['3台', true], ['4台', false]],
-    },
-  },
-];
-
-async function seedStages(parts: Map<string, string>, actorId: string) {
-  const chapterIds = new Map<number, string>();
-  for (const c of CHAPTERS) {
-    const row = await prisma.chapter.upsert({
-      where: { sort_order: c.sort_order },
-      update: { title: c.title, description: c.description, updater_id: actorId },
-      create: { ...c, creator_id: actorId, updater_id: actorId },
     });
-    chapterIds.set(c.sort_order, row.id);
   }
 
-  const stageIds = new Map<string, string>();
-  for (const s of STAGES) {
-    const { board: preplaced, nodeIds } = await writeBoard(
-      { name: `${s.code} 初期配置`, kind: 'preplaced', ...s.preplaced },
-      parts,
-      actorId,
-    );
-    const data = {
-      chapter_id: chapterIds.get(s.chapter)!,
-      sort_order: s.sort_order,
-      title: s.title,
-      story: s.story,
-      grid_cols: s.grid[0],
-      grid_rows: s.grid[1],
-      ticks: s.ticks,
-      traffic_pattern: s.traffic_pattern,
-      traffic_params: JSON.stringify(s.traffic_params),
-      unlock_part_type_id: s.unlock ? parts.get(s.unlock)! : null,
-      preplaced_board_id: preplaced.id,
-      status: 'published' as const,
-      updater_id: actorId,
-    };
-    const stage = await prisma.stage.upsert({
-      where: { code: s.code },
-      update: data,
-      create: { ...data, code: s.code, revision: 1, creator_id: actorId },
-    });
-    stageIds.set(s.code, stage.id);
+  await prisma.stage_goal.deleteMany({ where: { stage_id: stage.id } });
+  await prisma.stage_goal.createMany({
+    data: s.goals.map((g) => ({
+      stage_id: stage.id,
+      goal_kind: g.kind,
+      numeric_value: g.part ? null : (g.value ?? null),
+      target_part_type_id: g.part ? partId(g.part) : null,
+    })),
+  });
 
-    await prisma.stage_available_part.deleteMany({ where: { stage_id: stage.id } });
-    await prisma.stage_available_part.createMany({
-      data: s.available.map(([code, max_count]) => ({ stage_id: stage.id, part_type_id: parts.get(code)!, max_count })),
-    });
-
-    await prisma.stage_event.deleteMany({ where: { stage_id: stage.id } });
-    for (const e of s.events ?? []) {
-      await prisma.stage_event.create({
-        data: {
-          stage_id: stage.id,
-          tick: e.tick,
-          event_type: 'fail',
-          // Either a named pre-placed node or a part type + count, never both.
-          target_node_id: e.node ? nodeIds.get(e.node)! : null,
-          target_part_type_id: e.node ? null : parts.get(e.part!)!,
-          target_count: e.node ? null : (e.count ?? 1),
-          recover_at_tick: e.recover_at_tick ?? null,
-        },
-      });
-    }
-
-    await prisma.stage_goal.deleteMany({ where: { stage_id: stage.id } });
-    await prisma.stage_goal.createMany({
-      data: s.goals.map((g) => ({
-        stage_id: stage.id,
-        goal_kind: g.kind,
-        numeric_value: g.part ? null : g.value,
-        target_part_type_id: g.part ? parts.get(g.part)! : null,
-      })),
-    });
-
+  // Unlock card: only for a stage that unlocks a part (requirements §3).
+  if (s.card) {
     await prisma.explanation_card.upsert({
       where: { stage_id: stage.id },
       update: { ...s.card, updater_id: actorId },
       create: { ...s.card, stage_id: stage.id, creator_id: actorId, updater_id: actorId },
     });
+  } else {
+    await prisma.explanation_card.deleteMany({ where: { stage_id: stage.id } });
+  }
 
-    if (s.quiz) {
-      const quiz = await prisma.quiz.upsert({
-        where: { stage_id: stage.id },
-        update: { question: s.quiz.question, explanation: s.quiz.explanation, updater_id: actorId },
-        create: {
-          stage_id: stage.id,
-          question: s.quiz.question,
-          explanation: s.quiz.explanation,
-          creator_id: actorId,
-          updater_id: actorId,
-        },
-      });
-      await prisma.quiz_choice.deleteMany({ where: { quiz_id: quiz.id } });
-      await prisma.quiz_choice.createMany({
-        data: s.quiz.choices.map(([text, is_correct], i) => ({ quiz_id: quiz.id, sort_order: i + 1, text, is_correct })),
-      });
-    } else {
-      await prisma.quiz.deleteMany({ where: { stage_id: stage.id } });
-    }
+  const quiz = await prisma.quiz.upsert({
+    where: { stage_id: stage.id },
+    update: { question: s.quiz.question, explanation: s.quiz.explanation, updater_id: actorId },
+    create: { stage_id: stage.id, question: s.quiz.question, explanation: s.quiz.explanation, creator_id: actorId, updater_id: actorId },
+  });
+  await prisma.quiz_choice.deleteMany({ where: { quiz_id: quiz.id } });
+  await prisma.quiz_choice.createMany({
+    data: s.quiz.choices.map(([text, is_correct], i) => ({ quiz_id: quiz.id, sort_order: i + 1, text, is_correct })),
+  });
 
-    // Check boards: drop the old checks (and their boards), then write the current ones.
-    const oldChecks = await prisma.stage_check.findMany({ where: { stage_id: stage.id }, select: { id: true, board_id: true } });
-    await prisma.stage_check.deleteMany({ where: { stage_id: stage.id } });
-    await prisma.board.deleteMany({ where: { id: { in: oldChecks.map((c) => c.board_id) } } });
-    for (const [i, check] of (s.checks ?? []).entries()) {
-      const { board } = await writeBoard(
-        { name: `${s.code} 検証 ${i + 1}（${check.expected}）`, kind: 'check', ...check.board },
-        parts,
-        actorId,
-      );
-      await prisma.stage_check.create({
-        data: {
-          stage_id: stage.id,
-          board_id: board.id,
-          expected: check.expected,
-          note: check.note,
-          creator_id: actorId,
-          updater_id: actorId,
-        },
-      });
-    }
+  // Check boards (requirements §14): drop the old checks and their boards, then write the current ones.
+  const oldChecks = await prisma.stage_check.findMany({ where: { stage_id: stage.id }, select: { board_id: true } });
+  await prisma.stage_check.deleteMany({ where: { stage_id: stage.id } });
+  await prisma.board.deleteMany({ where: { id: { in: oldChecks.map((c) => c.board_id) } } });
+  for (const [i, check] of s.checks.entries()) {
+    const { board } = await writeBoard(`${s.code} 検証 ${i + 1}（${check.expected}）`, 'check', toLayout(check.board, null, partId), actorId);
+    await prisma.stage_check.create({
+      data: { stage_id: stage.id, board_id: board.id, expected: check.expected, note: check.note, creator_id: actorId, updater_id: actorId },
+    });
+  }
+  return stage.id;
+}
+
+async function seedStages(parts: Map<string, string>, actorId: string) {
+  const chapterIds = new Map<number, string>();
+  for (const c of DEMO_CHAPTERS) {
+    const row = await prisma.chapter.upsert({
+      where: { sort_order: c.sortOrder },
+      update: { title: c.title, description: c.description, updater_id: actorId },
+      create: { sort_order: c.sortOrder, title: c.title, description: c.description, creator_id: actorId, updater_id: actorId },
+    });
+    chapterIds.set(c.sortOrder, row.id);
+  }
+
+  const stageIds = new Map<string, string>();
+  for (const s of DEMO_STAGES) {
+    stageIds.set(s.code, await seedStage(s, chapterIds.get(s.chapter)!, parts, actorId));
   }
   return stageIds;
 }
@@ -554,55 +366,47 @@ async function seedStages(parts: Map<string, string>, actorId: string) {
 async function seedPlayerRecords(playerId: string, parts: Map<string, string>, stages: Map<string, string>) {
   const now = new Date();
   const earlier = new Date(now.getTime() - 60 * 60 * 1000);
+  const partId = (code: string) => parts.get(code)!;
+  const stage11 = DEMO_STAGES.find((s) => s.code === '1-1')!;
+  const stage12 = DEMO_STAGES.find((s) => s.code === '1-2')!;
 
-  // 1-1: cleared with one webserver.
-  const { board: cleared } = await writeBoard(
-    {
-      name: '1-1 クリア時の構成（player）',
-      kind: 'cleared',
-      nodes: [CLIENT, { name: 'web-1', part: 'webserver', col: 2, row: 1 }],
-      edges: [['client', 'web-1']],
-    },
-    parts,
-    playerId,
-  );
-  const stage11 = stages.get('1-1')!;
+  // 1-1: cleared with its "clear" check configuration.
+  const solution = stage11.checks.find((c) => c.expected === 'clear')!;
+  const { board: cleared } = await writeBoard('1-1 クリア時の構成（player）', 'cleared', toLayout(solution.board, null, partId), playerId);
+  const stage11Id = stages.get('1-1')!;
   const progress = {
     card_seen_at: earlier,
     cleared_at: now,
-    best_cost: PARTS.find((p) => p.code === 'webserver')!.monthly_cost,
+    best_cost: DEMO_PARTS.find((p) => p.code === 'webserver')!.monthlyCost,
     cleared_stage_revision: 1,
     cleared_board_id: cleared.id,
     updater_id: playerId,
   };
   await prisma.user_stage_progress.upsert({
-    where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage11 } },
+    where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage11Id } },
     update: progress,
-    create: { ...progress, stage_id: stage11, creator_id: playerId },
+    create: { ...progress, stage_id: stage11Id, creator_id: playerId },
   });
 
-  // 1-2: card seen, a half-built draft.
-  const stage12 = stages.get('1-2')!;
+  // 1-2: card seen, and a half-built draft (the web server is placed and connected, the
+  // database is not there yet). The draft's board is written the way the app saves it.
+  const stage12Id = stages.get('1-2')!;
   await prisma.user_stage_progress.upsert({
-    where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage12 } },
+    where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage12Id } },
     update: { card_seen_at: now, updater_id: playerId },
-    create: { stage_id: stage12, card_seen_at: now, creator_id: playerId, updater_id: playerId },
+    create: { stage_id: stage12Id, card_seen_at: now, creator_id: playerId, updater_id: playerId },
   });
-  const { board: draft } = await writeBoard(
-    {
-      name: '1-2 下書き（player）',
-      kind: 'draft',
-      nodes: [CLIENT, { name: 'web-1', part: 'webserver', col: 2, row: 1 }],
-      edges: [['client', 'web-1']],
-    },
-    parts,
-    playerId,
+  const draftLayout = toLayout(
+    { nodes: [...stage12.preplaced.nodes, ['webserver-1', 'webserver', 1, 2]], edges: [['user-1', 'webserver-1']] },
+    stage12Id,
+    partId,
   );
-  await prisma.user_draft.upsert({
-    where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage12 } },
-    update: { board_id: draft.id, updater_id: playerId },
-    create: { stage_id: stage12, board_id: draft.id, creator_id: playerId, updater_id: playerId },
+  const draft = await prisma.user_draft.upsert({
+    where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage12Id } },
+    update: { layout: serializeLayout(draftLayout), updater_id: playerId },
+    create: { stage_id: stage12Id, layout: serializeLayout(draftLayout), creator_id: playerId, updater_id: playerId },
   });
+  await prisma.$transaction((tx) => syncDraftBoard(tx, draft.id, { createBoard: true }));
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -630,7 +434,9 @@ async function main() {
   console.log('Seeding player records...');
   await seedPlayerRecords(player.id, parts, stages);
 
-  console.log(`Demo data ready: ${PARTS.length} parts, ${CHAPTERS.length} chapters, ${STAGES.length} stages.`);
+  await removeObsoleteParts();
+
+  console.log(`Demo data ready: ${DEMO_PARTS.length} parts, ${DEMO_CHAPTERS.length} chapters, ${DEMO_STAGES.length} stages.`);
   console.log(`Demo users: editor@example.com / player@example.com (password: ${DEMO_PASSWORD})`);
 }
 
