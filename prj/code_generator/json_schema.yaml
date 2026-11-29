@@ -929,9 +929,11 @@ definitions:
       status:
         enum: [draft, published]
         default: draft
+      # minimum 0, not 1: the generated form sends a cleared number field as 0
+      # (Number('')), so a minimum of 1 rejects a stage saved with the field left empty.
       revision:
         default: 1
-        minimum: 1
+        minimum: 0
       chapter:
         $ref: "#/definitions/chapter"
       unlock_part_type:
@@ -1288,8 +1290,10 @@ definitions:
         format: date-time
       best_cost:
         minimum: 0
+      # minimum 0, not 1: the generated form sends a cleared number field as 0
+      # (Number('')), so a minimum of 1 rejects a progress saved without a revision.
       cleared_stage_revision:
-        minimum: 1
+        minimum: 0
       cleared_board_id:
         x-relationship:
           labelField: name
