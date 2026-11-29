@@ -174,7 +174,8 @@
     "quizWrong": "ざんねん。色のついた答えが正解です。",
     "nextStage": "次のステージへ：{code} {title}",
     "nextStageUnsaved": "先にこの盤面を保存してください。保存していない変更は残りません。",
-    "lastStage": "これが最後のステージです。おつかれさまでした！"
+    "lastStage": "これが最後のステージです。おつかれさまでした！",
+    "nextStageNative": "次のステージ：{code} {title}。下書き一覧から始めてください。"
   },
   "ValidationMessages": {
     "boardLayoutMalformed": "盤面のデータが読み取れません。盤面データを空にして保存すると、ステージの最初の状態からやり直せます。",

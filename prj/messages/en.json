@@ -49,7 +49,8 @@
     "quizWrong": "Not quite. The highlighted answer is the right one.",
     "nextStage": "Next stage: {code} {title}",
     "nextStageUnsaved": "Save this board first: moving on leaves unsaved changes behind.",
-    "lastStage": "This is the last stage. Well done!"
+    "lastStage": "This is the last stage. Well done!",
+    "nextStageNative": "Next: {code} {title}. Start it from the drafts list."
   },
   "ValidationMessages": {
     "boardLayoutMalformed": "The board data cannot be read. Clear the board data and save to start over from the stage's starting state.",
