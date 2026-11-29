@@ -1256,12 +1256,16 @@ model user_stage_progress {
 }
 
 // One draft board per (player, stage). The player is creator_id.
+// `layout` is the board as the board editor edits it (JSON text, lib/puzzle/types.ts Layout).
+// Each save rewrites `board` (its board_node / board_edge rows) from it in the same transaction
+// (lib/puzzle/board_sync.ts); the board is created by that save, hence nullable here.
 model user_draft {
   id         String   @id @default(cuid())
   stage_id   String
   stage      stage    @relation(fields: [stage_id], references: [id], onDelete: Cascade)
-  board_id   String   @unique
-  board      board    @relation(fields: [board_id], references: [id], onDelete: Restrict)
+  layout     String   @default("{}")
+  board_id   String?  @unique
+  board      board?   @relation(fields: [board_id], references: [id], onDelete: SetNull)
   created_at DateTime @default(now()) @db.Timestamptz(0)
   updated_at DateTime @updatedAt @db.Timestamptz(0)
   creator_id String

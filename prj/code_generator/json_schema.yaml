@@ -1327,7 +1327,17 @@ definitions:
       stage_id:
         x-relationship:
           labelField: code
+      # The board editor (components/user_draft/layout.tsx) on both the edit and the view page.
+      # Saving writes the board below from it (lib/puzzle/board_sync.ts).
+      layout:
+        default: "{}"
+        x-custom-component:
+          target:
+            - upsert
+            - view
+      # Created and kept in sync by the save hooks; never set from the form or the API.
       board_id:
+        x-readonly: true
         x-relationship:
           type: one-to-one
           target: board
