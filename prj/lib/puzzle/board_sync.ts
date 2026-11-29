@@ -17,9 +17,10 @@ type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction'
 /**
  * Make the draft's board match its layout.
  *
- * - A layout for another stage (or an empty / unreadable one) is replaced by the stage's
- *   pre-placed board: that is how a new draft starts, and what happens when a draft is moved to
- *   another stage.
+ * - A layout for another stage (or an empty one) is replaced by the stage's pre-placed board:
+ *   that is how a new draft starts, and what happens when a draft is moved to another stage.
+ * - Text that is not a layout is left in user_draft.layout as it is, and the board gets the
+ *   stage's pre-placed parts.
  * - `createBoard`: a draft without a board gets a new `draft` board, owned by the draft's
  *   creator. Only on create — board_id is read-only, so an update never sets it; a draft whose
  *   board is gone (removed on the board pages) keeps only its layout.
@@ -33,9 +34,12 @@ export async function syncDraftBoard(tx: Tx, draftId: string, { createBoard }: {
   const config = await loadStageConfig(tx, draft.stage_id);
   if (!config) return;
 
-  let layout: Layout = parseLayout(draft.layout) ?? { ...EMPTY_LAYOUT };
+  // Text that is not a layout at all is kept as typed (the editor says it cannot be read, and
+  // the player can clear it); the board meanwhile holds the stage's starting state.
+  const parsed = parseLayout(draft.layout);
+  let layout: Layout = parsed ?? { ...EMPTY_LAYOUT };
   if (layout.stageId !== draft.stage_id) layout = { ...config.preplaced, stageId: draft.stage_id };
-  const layoutText = serializeLayout(layout);
+  const layoutText = parsed === null ? draft.layout : serializeLayout(layout);
 
   let boardId = draft.board_id;
   const boardName = `${draft.stage.code} 下書き（${draft.creator.name}）`;

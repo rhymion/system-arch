@@ -91,7 +91,7 @@
     "trafficParams": "トラフィック設定（JSON）",
     "trafficPattern": "トラフィック波形",
     "unlockPartType": "解放する部品",
-    "layout": "盤面"
+    "layout": "盤面データ"
   },
   "BehaviorKind": {
     "source": "発生源",
@@ -165,10 +165,11 @@
     "notCleared": "まだ条件を満たしていません",
     "successRate": "成功率 {rate}%",
     "successRateAfterEvent": "障害が起きたあとの成功率 {rate}%",
-    "saveHint": "保存すると、この盤面が下書きとして残ります。"
+    "saveHint": "保存すると、この盤面が下書きとして残ります。",
+    "layoutTextHelp": "盤面の保存データです。上の盤面を操作すると書き換わり、ここを書き換えると盤面が描き直されます。"
   },
   "ValidationMessages": {
-    "boardLayoutMalformed": "盤面のデータが読み取れません。保存すると、ステージの最初の状態から作り直されます。",
+    "boardLayoutMalformed": "盤面のデータが読み取れません。盤面データを空にして保存すると、ステージの最初の状態からやり直せます。",
     "boardEdgeOtherBoard": "{node} は別の盤面の部品です。線は同じ盤面の部品どうしでしかつなげません。",
     "boardRuleUnknownPart": "{node} はこのステージで使えない部品です。",
     "boardRuleOutOfGrid": "{node} が盤面（横{cols}×縦{rows}）の外にあります。",

@@ -1,6 +1,6 @@
 {
   "Fields": {
-    "layout": "Board"
+    "layout": "Layout"
   },
   "PuzzleBoard": {
     "noStage": "Choose a stage and save to edit the board. It starts with the stage's pre-placed parts.",
@@ -40,10 +40,11 @@
     "notCleared": "Not cleared yet",
     "successRate": "Success rate {rate}%",
     "successRateAfterEvent": "Success rate after the failure {rate}%",
-    "saveHint": "Save to keep this board as your draft."
+    "saveHint": "Save to keep this board as your draft.",
+    "layoutTextHelp": "The board's saved data. Playing the board above rewrites it; typing here redraws the board."
   },
   "ValidationMessages": {
-    "boardLayoutMalformed": "The board data cannot be read. Saving starts the board over from the stage's starting state.",
+    "boardLayoutMalformed": "The board data cannot be read. Clear the board data and save to start over from the stage's starting state.",
     "boardEdgeOtherBoard": "{node} is on another board. Lines connect parts of the same board only.",
     "boardRuleUnknownPart": "{node} is not a part of this stage.",
     "boardRuleOutOfGrid": "{node} is outside the {cols} × {rows} board.",
