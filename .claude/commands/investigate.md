@@ -3,13 +3,13 @@ description: Investigate code or answer a question in proj_c — no edits, no ga
 argument-hint: <question or topic>
 ---
 
-This is an **investigate** task for proj_c.
+This is an **investigate** task for consumer side.
 
 Refer to `@app-generator/.claude/commands/investigate.md` for the full procedure.
 
 Task: $ARGUMENTS
 
-## proj_c constraints
+## Consumer constraints
 
 - **Read**: both `prj/` and `app-generator/` are in scope for reading.
 - **Write**: `prj/` only (investigation notes, if any output is needed).
