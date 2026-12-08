@@ -5,8 +5,8 @@
 // hand-built form post) cannot store a board that breaks them.
 //
 // A layout for another stage than the draft's, an empty one, or text that is not a layout at all
-// is not checked here: the save hook gives the draft's board the stage's pre-placed parts
-// (lib/puzzle/board_sync.ts). Unreadable text is kept as typed, so the editor can say so.
+// is not checked here: the save hook replaces it with the stage's pre-placed board
+// (lib/puzzle/board_sync.ts).
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
 import { parseLayout } from '@/lib/puzzle/layout';
@@ -25,8 +25,8 @@ export async function validateCustomRules(
 ): Promise<void> {
   const text = typeof data.layout === 'string' ? data.layout : '';
   const layout = parseLayout(text);
-  // Unreadable text puts nothing on the board: the board gets the stage's pre-placed parts, so
-  // nothing that breaks the rules is ever stored as board rows.
+  // Unreadable text is treated like an empty layout: the save hook starts the board over from
+  // the stage's pre-placed board, so nothing broken is ever stored.
   if (layout === null) return;
   const stageId = typeof data.stage_id === 'string' ? data.stage_id : null;
   if (!stageId || layout.stageId !== stageId) return;

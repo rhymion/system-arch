@@ -1317,7 +1317,11 @@ definitions:
       delete: true
       invalidate: false
       api: true
-      test: true
+      # The layout is drawn and edited by the board (x-custom-component below), which the
+      # generated UI tests cannot fill or read. The specs are hand-written in
+      # prj/cypress/e2e/{,api/,mobile/}user_draft.cy.ts, with their data tasks in
+      # prj/cypress/support/project-tasks.ts.
+      test: false
       search: false
     # Players see only their own rows through role permissions (grant the player
     # role Creator-scoped access). x-self-only is not used: the generated API spec

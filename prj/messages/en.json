@@ -53,7 +53,7 @@
     "nextStageNative": "Next: {code} {title}. Start it from the drafts list."
   },
   "ValidationMessages": {
-    "boardLayoutMalformed": "The board data cannot be read. Clear the board data and save to start over from the stage's starting state.",
+    "boardLayoutMalformed": "The board data cannot be read. Saving starts the board over from the stage's starting state.",
     "boardEdgeOtherBoard": "{node} is on another board. Lines connect parts of the same board only.",
     "boardRuleUnknownPart": "{node} is not a part of this stage.",
     "boardRuleOutOfGrid": "{node} is outside the {cols} × {rows} board.",
