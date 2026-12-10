@@ -3,8 +3,10 @@
 // The board of a user_draft: shows the stage's task, lets the player place parts and connect
 // them by tapping only (requirements §8), checks the placement rules as they go, and runs the
 // simulation with a playback (requirements §4, §7). After a clear, ClearPanel asks the stage's
-// quiz and leads to the next stage. Read-only when `onChange` is not given (the view page): the
-// board and the "実行" button only.
+// quiz and leads to the next stage; once the player has a recorded clear of the stage, it shows
+// the record and the way on even before a run. Read-only when `onChange` is not given (the view
+// page): the board and the "実行" button only. On the edit form `draftId` is given, and "Next
+// stage" saves the board first.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -14,7 +16,7 @@ import AppChip from '@/components/ui/AppChip';
 import AppStack from '@/components/ui/AppStack';
 import AppText from '@/components/ui/AppText';
 import BoardSvg from './BoardSvg';
-import ClearPanel from './ClearPanel';
+import ClearPanel, { type ClearPanelSave } from './ClearPanel';
 import { getStageConfig } from '@/lib/puzzle/actions';
 import {
   addEdge, addNode, monthlyCost, nextNodeKey, nodeAt, parseLayout, removeEdge, removeNode, serializeLayout,
@@ -29,17 +31,21 @@ type Speed = keyof typeof SPEEDS;
 export type BoardEditorProps = {
   value: string;
   onChange?: (value: string) => void;
+  /** The draft being edited (edit form only): lets "Next stage" save the board first. */
+  draftId?: string;
 };
 
 const yen = (n: number) => n.toLocaleString('ja-JP');
 const pct = (r: number) => (Math.round(r * 1000) / 10).toString();
 
-export default function BoardEditor({ value, onChange }: BoardEditorProps) {
+export default function BoardEditor({ value, onChange, draftId }: BoardEditorProps) {
   const t = useTranslations('PuzzleBoard');
   const tv = useTranslations('ValidationMessages');
   const editable = Boolean(onChange);
 
   const [layout, setLayout] = useState<Layout | null>(() => parseLayout(value));
+  // The layout as stored when the editor opened: "Next stage" saves only over this one.
+  const [baseLayout] = useState(value);
   const [config, setConfig] = useState<StageConfig | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [placing, setPlacing] = useState<string | null>(null);
@@ -197,6 +203,9 @@ export default function BoardEditor({ value, onChange }: BoardEditorProps) {
 
   const currentTick = result ? result.ticks[tickIndex] : null;
   const finished = result !== null && !playing && tickIndex === result.ticks.length - 1;
+  const save: ClearPanelSave | undefined = editable && draftId
+    ? { draftId, baseLayout, layout: serializeLayout(layout) }
+    : undefined;
 
   return (
     <AppStack spacing={2}>
@@ -327,7 +336,7 @@ export default function BoardEditor({ value, onChange }: BoardEditorProps) {
           ) : null}
         </AppAlert>
       ) : null}
-      {result && finished && result.cleared ? <ClearPanel stageId={config.stageId} editable={editable} /> : null}
+      <ClearPanel stageId={config.stageId} justCleared={Boolean(result && finished && result.cleared)} save={save} />
     </AppStack>
   );
 }
