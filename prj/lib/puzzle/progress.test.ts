@@ -21,7 +21,7 @@ type Progress = { id: string; cleared_at: Date | null; best_cost: number | null;
 
 function fakeTx(layout: string, existing: Progress | null, revision = 1) {
   return {
-    user_draft: {
+    drill: {
       findUnique: vi.fn().mockResolvedValue({ stage_id: config.stageId, layout, creator_id: 'u1', updater_id: 'u1', creator: { name: 'Player' } }),
     },
     stage: { findUnique: vi.fn().mockResolvedValue({ revision }) },

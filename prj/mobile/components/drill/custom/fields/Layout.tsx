@@ -1,4 +1,4 @@
-// Native counterpart of components/user_draft/layout.tsx (x-custom-component of user_draft.layout),
+// Native counterpart of components/drill/layout.tsx (x-custom-component of drill.layout),
 // kept in prj/. Hand-maintained: the generator created this file once and never overwrites it.
 //
 // The board of a draft on the mobile app: the stage's task, the grid with its parts and lines,

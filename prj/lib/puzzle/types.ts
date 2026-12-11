@@ -17,7 +17,7 @@ export type LayoutNode = {
 
 export type LayoutEdge = { from: string; to: string };
 
-/** What user_draft.layout holds (as JSON text): the board being edited, for one stage. */
+/** What drill.layout holds (as JSON text): the board being edited, for one stage. */
 export type Layout = {
   stageId: string | null;
   nodes: LayoutNode[];

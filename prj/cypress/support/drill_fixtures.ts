@@ -1,10 +1,10 @@
-// Hand-written test data for user_draft (kept in prj/; registered by ./project-tasks.ts).
+// Hand-written test data for the drill layout specs (kept in prj/; registered by ./project-tasks.ts).
 //
-// user_draft has x-generate.test: false: its layout is drawn and edited by the board
-// (components/user_draft/layout.tsx), which the generated tests cannot drive. These fixtures
-// build stages the board can actually load (lib/puzzle/stage_config.ts): a grid, one part to
-// place, and a pre-placed board with one locked part, so a test can see the save hook
-// (lib/puzzle/board_sync.ts) copy the stage's starting board into the draft.
+// The generated drill specs leave the layout alone (an optional custom component). The layout
+// specs (cypress/e2e/{,api/}drill_layout.cy.ts) need stages the board can actually load
+// (lib/puzzle/stage_config.ts): a grid, one part to place, and a pre-placed board with one locked
+// part, so a test can see the save hook (lib/puzzle/board_sync.ts) copy the stage's starting
+// board into the drill.
 
 import { prisma } from './db-helpers';
 import { TEST_CREDENTIALS } from './test-credentials';
@@ -71,35 +71,6 @@ async function findOrCreateStage(code: string, sortOrder: number, who: Who) {
   return stage;
 }
 
-/**
- * Give the test user's Administrator role (made by db:grantAllPermissions) full permission on
- * user_draft. db:grantAllPermissions covers only the entities with generated specs (and the
- * ones reached through a labelField); user_draft has neither since x-generate.test is false.
- * Run it right after db:grantAllPermissions.
- */
-export async function grantUserDraftPermission() {
-  const testUser = await getTestUser();
-  const role = await prisma.role.findFirst({
-    where: { name: 'Administrator', users: { some: { id: testUser.id } } },
-    orderBy: { created_at: 'desc' },
-  });
-  if (!role) throw new Error('Administrator role not found. Run db:grantAllPermissions first.');
-  await prisma.permission.create({
-    data: {
-      name: 'user_draft',
-      role_id: role.id,
-      create: true,
-      read: true,
-      update: true,
-      delete: true,
-      import: true,
-      creator_id: testUser.id,
-      updater_id: testUser.id,
-    },
-  });
-  return null;
-}
-
 /** The layout text the save hook writes for a fresh draft of `stageId`. */
 function preplacedLayout(stageId: string, sourceId: string): string {
   return JSON.stringify({
@@ -109,11 +80,14 @@ function preplacedLayout(stageId: string, sourceId: string): string {
   });
 }
 
+/** What a drill's stage field shows: the relation's labelField, [code, title]. */
+const stageLabel = (stage: { code: string; title: string }) => `${stage.code} ${stage.title}`;
+
 /**
- * Two stages to create drafts for ('Test Stage A' / 'Test Stage B'), and the part types.
- * `name` is what the draft's stage field shows (stage.code, the relation's labelField).
+ * Two stages to create drills for ('Test Stage A' / 'Test Stage B'), and the part types.
+ * `name` is what the drill's stage field shows.
  */
-export async function populateUserDraftDependencies() {
+export async function populateDrillLayoutDependencies() {
   const testUser = await getTestUser();
   const who = { creator_id: testUser.id, updater_id: testUser.id };
   const { source, server } = await findOrCreateParts(who);
@@ -122,41 +96,41 @@ export async function populateUserDraftDependencies() {
   return JSON.parse(JSON.stringify({
     source,
     server,
-    stage: { ...stage, name: stage.code },
-    stage2: { ...stage2, name: stage2.code },
+    stage: { ...stage, name: stageLabel(stage) },
+    stage2: { ...stage2, name: stageLabel(stage2) },
   }));
 }
 
 /**
- * `length` drafts of the test user, one per new stage ('Draft Stage 1', 'Draft Stage 2' ...; a
- * player has one draft per stage). Each is stored as the save hook leaves a new draft: the
+ * `length` drills of the test user, one per new stage ('Drill Stage 1', 'Drill Stage 2' ...; a
+ * player has one drill per stage). Each is stored as the save hook leaves a new drill: the
  * stage's starting layout, and a draft board holding the same part. Returned rows carry
- * `stage_code` for finding them in the list.
+ * `stage_label`, what the list shows for their stage.
  */
-export async function populateUserDraftData(length: number) {
+export async function populateDrillLayoutData(length: number) {
   const testUser = await getTestUser();
   const who = { creator_id: testUser.id, updater_id: testUser.id };
   const { source } = await findOrCreateParts(who);
-  const first = (await prisma.stage.count({ where: { code: { startsWith: 'Draft Stage ' } } })) + 1;
+  const first = (await prisma.stage.count({ where: { code: { startsWith: 'Drill Stage ' } } })) + 1;
   const records = [];
   for (let i = first; i < first + length; i++) {
-    const stage = await findOrCreateStage(`Draft Stage ${i}`, 9100 + i, who);
+    const stage = await findOrCreateStage(`Drill Stage ${i}`, 9100 + i, who);
     const board = await prisma.board.create({ data: { name: `${stage.code} draft`, kind: 'draft', ...who } });
     await prisma.board_node.create({
       data: { board_id: board.id, part_type_id: source.id, name: PREPLACED_KEY, col: 0, row: 0, locked: true, ...who },
     });
-    const draft = await prisma.user_draft.create({
+    const drill = await prisma.drill.create({
       data: { stage_id: stage.id, layout: preplacedLayout(stage.id, source.id), board_id: board.id, ...who },
     });
-    records.push({ ...draft, stage_code: stage.code });
+    records.push({ ...drill, stage_label: stageLabel(stage) });
   }
   // Dates as ISO strings, so cy.task can send the rows.
   return JSON.parse(JSON.stringify(records));
 }
 
-/** A draft's saved layout (parsed) and the rows of its board, nodes sorted by name. */
-export async function readUserDraftBoard(draftId: string) {
-  const draft = await prisma.user_draft.findUnique({ where: { id: draftId } });
+/** A drill's saved layout (parsed) and the rows of its board, nodes sorted by name. */
+export async function readDrillBoard(drillId: string) {
+  const draft = await prisma.drill.findUnique({ where: { id: drillId } });
   if (!draft) return null;
   const board = draft.board_id ? await prisma.board.findUnique({ where: { id: draft.board_id } }) : null;
   const nodes = board

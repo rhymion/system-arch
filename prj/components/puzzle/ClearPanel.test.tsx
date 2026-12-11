@@ -101,7 +101,7 @@ describe('ClearPanel', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '一本道' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: '一本道' }));
     fireEvent.click(screen.getByRole('button', { name: /PuzzleBoard:nextStage/ }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/user_draft/edit/draft-9'));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/drill/edit/draft-9'));
     expect(saveDraftAndOpenStage).toHaveBeenCalledWith('draft-1', '{"base":1}', '{"now":1}', 'stage-2');
     expect(openStage).not.toHaveBeenCalled();
   });
@@ -121,7 +121,7 @@ describe('ClearPanel', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '一本道' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: '一本道' }));
     fireEvent.click(screen.getByRole('button', { name: /PuzzleBoard:nextStage/ }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/user_draft/edit/draft-9'));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/drill/edit/draft-9'));
     expect(openStage).toHaveBeenCalledWith('stage-2');
   });
 

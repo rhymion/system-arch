@@ -2,28 +2,20 @@
 // cypress/support/project-tasks.ts, and cypress.config.ts registers what getProjectTasks()
 // returns next to the generated tasks.
 
-import {
-  grantUserDraftPermission,
-  populateUserDraftData,
-  populateUserDraftDependencies,
-  readUserDraftBoard,
-} from './user_draft_fixtures';
+import { populateDrillLayoutData, populateDrillLayoutDependencies, readDrillBoard } from './drill_fixtures';
 
 export function getProjectTasks(): Record<string, (...args: any[]) => any> {
   return {
-    // user_draft: x-generate.test is false (its layout is a board the generated tests cannot
-    // drive), so its specs and their data are hand-written. See ./user_draft_fixtures.ts.
-    async 'db:grantUserDraftPermission'() {
-      return await grantUserDraftPermission();
+    // Data for the drill layout specs (cypress/e2e/{,api/}drill_layout.cy.ts): stages the board can
+    // load, and drills saved the way the save hook leaves them. See ./drill_fixtures.ts.
+    async 'db:populateDrillLayoutDependencies'() {
+      return await populateDrillLayoutDependencies();
     },
-    async 'db:populateUserDraftDependencies'() {
-      return await populateUserDraftDependencies();
+    async 'db:populateDrillLayout'(length: number) {
+      return await populateDrillLayoutData(length);
     },
-    async 'db:populateUserDraft'(length: number) {
-      return await populateUserDraftData(length);
-    },
-    async 'db:readUserDraftBoard'(draftId: string) {
-      return await readUserDraftBoard(draftId);
+    async 'db:readDrillBoard'(drillId: string) {
+      return await readDrillBoard(drillId);
     },
   };
 }

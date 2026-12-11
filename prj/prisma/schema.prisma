@@ -147,12 +147,10 @@ model user {
   updated_board_nodes          board_node[]          @relation("BoardNodeUpdater")
   created_board_edges          board_edge[]          @relation("BoardEdgeCreator")
   updated_board_edges          board_edge[]          @relation("BoardEdgeUpdater")
-  created_stage_checks         stage_check[]         @relation("StageCheckCreator")
-  updated_stage_checks         stage_check[]         @relation("StageCheckUpdater")
   created_user_stage_progresss user_stage_progress[] @relation("UserStageProgressCreator")
   updated_user_stage_progresss user_stage_progress[] @relation("UserStageProgressUpdater")
-  created_user_drafts          user_draft[]          @relation("UserDraftCreator")
-  updated_user_drafts          user_draft[]          @relation("UserDraftUpdater")
+  created_drills               drill[]               @relation("DrillCreator")
+  updated_drills               drill[]               @relation("DrillUpdater")
   anonymized_at             DateTime?            // Timestamp when PII was scrubbed (GDPR anonymization)
   invalidated_at            DateTime?            // Generic invalidate mechanism (cmd_564); set alongside anonymized_at by anonymizeUser()
 
@@ -895,14 +893,14 @@ model VerificationToken {
 // Deviations from the ER diagram (generator constraints / built-ins):
 // - app_user / app_role / permission / role_permission -> built-in user / role / permission.
 // - created_by / updated_by -> built-in creator_id / updater_id.
-// - user_stage_progress.user_id / user_draft.user_id -> creator_id (the player who owns the row).
+// - user_stage_progress.user_id / user_draft.user_id (now drill) -> creator_id (the player who owns the row).
 // - bigint ids / composite PKs -> String cuid id + @@unique on the former PK columns.
 // - behavior_kind / traffic_pattern_kind / goal_kind ("fixed in code") -> native enums;
 //   their params_schema / value_type live in application code.
 // - json columns (params, traffic_params) -> String holding JSON text (the generator does not
 //   expose Prisma Json); validated against the kind's params_schema in service_validation.ts.
 // - part_connection_rule -> implicit self many-to-many on part_type.
-// - board / board_node get a `name` (display label for FK pickers and for naming a node in stage_event).
+// - board / board_node get a `name` (display label, and the key stage_event.target_node_key names a node by).
 // - Composite FK board_edge -> board_node(board_id, id), the stage_event target CHECK and the
 //   "exactly one correct quiz choice" partial unique index are not expressible here; they are
 //   checked in the application (service_validation.ts).
@@ -944,14 +942,8 @@ enum StageEventType {
 
 enum BoardKind {
   preplaced
-  check
   draft
   cleared
-}
-
-enum StageCheckExpected {
-  clear
-  fail
 }
 
 model part_type {
@@ -1047,11 +1039,10 @@ model stage {
   available_parts     stage_available_part[]
   events              stage_event[]
   goals               stage_goal[]
-  checks              stage_check[]
   explanation_card    explanation_card?
   quiz                quiz?
   progresses          user_stage_progress[]
-  drafts              user_draft[]
+  drills              drill[]
   created_at          DateTime               @default(now()) @db.Timestamptz(0)
   updated_at          DateTime               @updatedAt @db.Timestamptz(0)
   creator_id          String
@@ -1090,12 +1081,14 @@ model stage_event {
   stage               stage          @relation(fields: [stage_id], references: [id], onDelete: Cascade)
   tick                Int
   event_type          StageEventType @default(fail)
-  // either (target_part_type_id + target_count) or target_node_id
+  // either (target_part_type_id + target_count) or target_node_key
   target_part_type_id String?
   target_part_type    part_type?     @relation(fields: [target_part_type_id], references: [id], onDelete: Restrict)
   target_count        Int?
-  target_node_id      String?
-  target_node         board_node?    @relation(fields: [target_node_id], references: [id], onDelete: Restrict)
+  // The name (board_node.name, the layout key) of a part on the stage's pre-placed board, e.g.
+  // "webserver-1". A name, not a FK: the part stops on the player's copy of that board, and
+  // board_node has no pages or routes to pick it from (checked in lib/stage/service_validation_custom.ts).
+  target_node_key     String?
   // NULL = never recovers
   recover_at_tick     Int?
   created_at          DateTime       @default(now()) @db.Timestamptz(0)
@@ -1103,7 +1096,6 @@ model stage_event {
 
   @@index([stage_id])
   @@index([target_part_type_id])
-  @@index([target_node_id])
 }
 
 model stage_goal {
@@ -1180,8 +1172,7 @@ model board {
   nodes           board_node[]
   edges           board_edge[]
   preplaced_stages stage[]              @relation("StagePreplacedBoard")
-  stage_check     stage_check?
-  user_draft      user_draft?
+  drill           drill?
   cleared_progresses user_stage_progress[]
   created_at      DateTime              @default(now()) @db.Timestamptz(0)
   updated_at      DateTime              @updatedAt @db.Timestamptz(0)
@@ -1201,14 +1192,13 @@ model board_node {
   board        board         @relation(fields: [board_id], references: [id], onDelete: Cascade)
   part_type_id String
   part_type    part_type     @relation(fields: [part_type_id], references: [id], onDelete: Restrict)
-  // display label, e.g. "web-1" (used to name a node from stage_event)
+  // display label and layout key, e.g. "web-1" (stage_event.target_node_key names a node by it)
   name         String
   col          Int
   row          Int
   locked       Boolean       @default(false)
   edges_from   board_edge[]  @relation("BoardEdgeFrom")
   edges_to     board_edge[]  @relation("BoardEdgeTo")
-  stage_events stage_event[]
   created_at   DateTime      @default(now()) @db.Timestamptz(0)
   updated_at   DateTime      @updatedAt @db.Timestamptz(0)
   creator_id   String
@@ -1247,26 +1237,6 @@ model board_edge {
   @@index([updater_id])
 }
 
-model stage_check {
-  id         String             @id @default(cuid())
-  stage_id   String
-  stage      stage              @relation(fields: [stage_id], references: [id], onDelete: Cascade)
-  board_id   String             @unique
-  board      board              @relation(fields: [board_id], references: [id], onDelete: Restrict)
-  expected   StageCheckExpected
-  note       String?
-  created_at DateTime           @default(now()) @db.Timestamptz(0)
-  updated_at DateTime           @updatedAt @db.Timestamptz(0)
-  creator_id String
-  creator    user               @relation("StageCheckCreator", fields: [creator_id], references: [id])
-  updater_id String
-  updater    user               @relation("StageCheckUpdater", fields: [updater_id], references: [id])
-
-  @@index([stage_id])
-  @@index([creator_id])
-  @@index([updater_id])
-}
-
 // One row per (player, stage). The player is creator_id.
 model user_stage_progress {
   id                     String    @id @default(cuid())
@@ -1294,11 +1264,12 @@ model user_stage_progress {
   @@index([best_cost])
 }
 
-// One draft board per (player, stage). The player is creator_id.
+// A drill: one player's board for one stage, kept between visits (one per player and stage; the
+// player is creator_id). Named user_draft in the ER diagram.
 // `layout` is the board as the board editor edits it (JSON text, lib/puzzle/types.ts Layout).
 // Each save rewrites `board` (its board_node / board_edge rows) from it in the same transaction
 // (lib/puzzle/board_sync.ts); the board is created by that save, hence nullable here.
-model user_draft {
+model drill {
   id         String   @id @default(cuid())
   stage_id   String
   stage      stage    @relation(fields: [stage_id], references: [id], onDelete: Cascade)
@@ -1308,9 +1279,9 @@ model user_draft {
   created_at DateTime @default(now()) @db.Timestamptz(0)
   updated_at DateTime @updatedAt @db.Timestamptz(0)
   creator_id String
-  creator    user     @relation("UserDraftCreator", fields: [creator_id], references: [id])
+  creator    user     @relation("DrillCreator", fields: [creator_id], references: [id])
   updater_id String
-  updater    user     @relation("UserDraftUpdater", fields: [updater_id], references: [id])
+  updater    user     @relation("DrillUpdater", fields: [updater_id], references: [id])
 
   @@unique([creator_id, stage_id])
   @@index([creator_id])

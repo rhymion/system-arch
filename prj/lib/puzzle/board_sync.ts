@@ -1,8 +1,8 @@
-// Server side: write a user_draft's layout to its board (board / board_node / board_edge), inside
-// the transaction that saves the draft. Called from lib/user_draft/service_after_create.ts and
+// Server side: write a drill's layout to its board (board / board_node / board_edge), inside
+// the transaction that saves the draft. Called from lib/drill/service_after_create.ts and
 // service_after_update.ts, so the draft and its whole board are saved together or not at all.
 //
-// user_draft.layout is what the board editor edits; the board rows are the normalized copy the
+// drill.layout is what the board editor edits; the board rows are the normalized copy the
 // rest of the app (stage events, checks, clear records) works with. The board is rewritten from
 // the layout on every save, so edit a draft's board through its draft, not through the
 // board_node / board_edge pages.
@@ -26,7 +26,7 @@ export type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$trans
  *   board is gone (removed on the board pages) keeps only its layout.
  */
 export async function syncDraftBoard(tx: Tx, draftId: string, { createBoard }: { createBoard: boolean }): Promise<void> {
-  const draft = await tx.user_draft.findUnique({
+  const draft = await tx.drill.findUnique({
     where: { id: draftId },
     include: { stage: { select: { code: true } }, creator: { select: { name: true } } },
   });
@@ -49,7 +49,7 @@ export async function syncDraftBoard(tx: Tx, draftId: string, { createBoard }: {
     boardId = board.id;
   }
   if (boardId !== draft.board_id || layoutText !== draft.layout) {
-    await tx.user_draft.update({ where: { id: draftId }, data: { board_id: boardId, layout: layoutText } });
+    await tx.drill.update({ where: { id: draftId }, data: { board_id: boardId, layout: layoutText } });
   }
   if (!boardId) return;
 
@@ -94,13 +94,12 @@ export async function writeBoardContents(
   }
 }
 
-/** Remove draft boards nothing points at any more (left behind by a deleted user_draft). */
+/** Remove draft boards nothing points at any more (left behind by a deleted drill). */
 export async function deleteOrphanDraftBoards(tx: Tx): Promise<void> {
   await tx.board.deleteMany({
     where: {
       kind: 'draft',
-      user_draft: null,
-      stage_check: null,
+      drill: null,
       preplaced_stages: { none: {} },
       cleared_progresses: { none: {} },
     },

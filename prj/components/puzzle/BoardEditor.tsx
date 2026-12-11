@@ -1,6 +1,6 @@
 'use client';
 
-// The board of a user_draft: shows the stage's task, lets the player place parts and connect
+// The board of a drill: shows the stage's task, lets the player place parts and connect
 // them by tapping only (requirements §8), checks the placement rules as they go, and runs the
 // simulation with a playback (requirements §4, §7). After a clear, ClearPanel asks the stage's
 // quiz and leads to the next stage; once the player has a recorded clear of the stage, it shows

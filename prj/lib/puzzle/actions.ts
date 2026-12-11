@@ -17,7 +17,7 @@ import { getModelPermissions, getSessionUserIdOrThrow } from '@/lib/authz';
 import { AppError, type ActionFailure } from '@/lib/_errors';
 import { enforceActionRateLimit } from '@/lib/rate-limit/action';
 import { logSecurityEventForError } from '@/lib/security-event';
-import { checkedAddUserDraft, checkedUpdateUserDraft } from '@/lib/user_draft/checked';
+import { checkedAddDrill, checkedUpdateDrill } from '@/lib/drill/checked';
 import { loadAfterClearInfo, type AfterClearInfo } from './after_clear';
 import { loadStageConfig } from './stage_config';
 import type { StageConfig } from './types';
@@ -56,7 +56,7 @@ export type SaveAndOpenResult = { ok: true; draftId: string } | ActionFailure;
 /**
  * Save the draft being edited, then open the next stage (the caller's draft for it).
  *
- * The save goes through the permission-checked update (checkedUpdateUserDraft), so it runs the
+ * The save goes through the permission-checked update (checkedUpdateDrill), so it runs the
  * same checks and save hooks as the form's "Save": the placement rules, the board sync and the
  * clear record. The draft keeps its stage; only the layout is saved.
  *
@@ -84,7 +84,7 @@ export async function saveDraftAndOpenStage(
       throw new AppError('VALIDATION', 'draft id, layouts and stage id required');
     }
     await enforceActionRateLimit(userId);
-    const current = await prisma.user_draft.findUnique({
+    const current = await prisma.drill.findUnique({
       where: { id: draftId },
       select: { id: true, stage_id: true, board_id: true },
     });
@@ -92,7 +92,7 @@ export async function saveDraftAndOpenStage(
     // The record as the editor saw it: the stage and the board are the stored ones (the board
     // editor changes neither), the layout is the one it was opened with.
     const snapshot = JSON.stringify({ id: current.id, stage_id: current.stage_id, layout: baseLayout, board_id: current.board_id });
-    await checkedUpdateUserDraft(userId, draftId, current.stage_id, layout, snapshot);
+    await checkedUpdateDrill(userId, draftId, current.stage_id, layout, snapshot);
     return { ok: true, ...(await openStageFor(userId, nextStageId)) };
   } catch (e) {
     logSecurityEventForError(e);
@@ -110,8 +110,8 @@ export async function saveDraftAndOpenStage(
 }
 
 async function openStageFor(userId: string, stageId: string): Promise<{ draftId: string }> {
-  if (await canRead('user_draft', userId)) {
-    const own = await prisma.user_draft.findFirst({
+  if (await canRead('drill', userId)) {
+    const own = await prisma.drill.findFirst({
       where: { creator_id: userId, stage_id: stageId },
       orderBy: { updated_at: 'desc' },
       select: { id: true },
@@ -119,6 +119,6 @@ async function openStageFor(userId: string, stageId: string): Promise<{ draftId:
     if (own) return { draftId: own.id };
   }
   // An empty layout: the save hook gives the new draft the stage's pre-placed board.
-  const created = await checkedAddUserDraft(userId, stageId, '');
+  const created = await checkedAddDrill(userId, stageId, '');
   return { draftId: created.id };
 }

@@ -20,7 +20,7 @@ import AppStack from '@/components/ui/AppStack';
 import AppText from '@/components/ui/AppText';
 import { useRouter } from '@/i18n/navigation';
 import { getAfterClearInfo, openStage, saveDraftAndOpenStage, type AfterClearInfo } from '@/lib/puzzle/actions';
-import { getEntityFormErrorMessage, type EntityFormTranslate, type EntityFormTranslators } from '@/lib/user_draft/use_entity_form';
+import { getEntityFormErrorMessage, type EntityFormTranslate, type EntityFormTranslators } from '@/lib/drill/use_entity_form';
 
 /** On the edit form: the draft and its layouts, to save the board before moving on. */
 export type ClearPanelSave = {
@@ -87,10 +87,10 @@ export default function ClearPanel({ stageId, justCleared, save }: Props) {
           setOpening(false);
           return;
         }
-        router.push(`/user_draft/edit/${result.draftId}`);
+        router.push(`/drill/edit/${result.draftId}`);
       } else {
         const { draftId } = await openStage(info.nextStage.id);
-        router.push(`/user_draft/edit/${draftId}`);
+        router.push(`/drill/edit/${draftId}`);
       }
     } catch {
       setSaveError(terr('unknown'));

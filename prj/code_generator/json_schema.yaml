@@ -853,7 +853,7 @@ definitions:
       stages:
         type: one-to-many
         target: stage
-        labelField: title
+        labelField: [code, title]
     # No x-import-key: an integer natural key (sort_order) makes the generated
     # CSV import route fail, and title is not unique -- chapter is export-only.
     x-display:
@@ -891,11 +891,6 @@ definitions:
       api: true
       test: true
       search: true
-    x-relationships:
-      checks:
-        type: one-to-many
-        target: stage_check
-        labelField: expected
     x-import-key: [code]
     x-display:
       table:
@@ -964,22 +959,16 @@ definitions:
         type: array
         items:
           $ref: "#/definitions/stage_goal"
-      checks:
-        type: array
-        x-outputType: list
-        items:
-          $ref: "#/definitions/stage_check"
     required:
       - available_parts
       - events
       - goals
-      - checks
 
   stage_available_part:
     properties:
       stage_id:
         x-relationship:
-          labelField: code
+          labelField: [code, title]
       part_type_id:
         x-relationship:
           labelField: name
@@ -991,7 +980,7 @@ definitions:
     properties:
       stage_id:
         x-relationship:
-          labelField: code
+          labelField: [code, title]
       tick:
         minimum: 0
       event_type:
@@ -1003,10 +992,8 @@ definitions:
           labelField: name
       target_count:
         minimum: 1
-      target_node_id:
-        x-relationship:
-          target: board_node
-          labelField: name
+      # The name of a part on the stage's pre-placed board (e.g. webserver-1); see schema.prisma.
+      target_node_key: {}
       recover_at_tick:
         minimum: 0
 
@@ -1014,7 +1001,7 @@ definitions:
     properties:
       stage_id:
         x-relationship:
-          labelField: code
+          labelField: [code, title]
       goal_kind:
         enum: [success_rate, success_rate_after_event, max_monthly_cost, require_reach]
       numeric_value: {}
@@ -1043,13 +1030,13 @@ definitions:
             primary: true
             width: 250
         - stage:
-            width: 100
+            width: 250
     properties:
       stage_id:
         x-relationship:
           type: one-to-one
           target: stage
-          labelField: code
+          labelField: [code, title]
       title: {}
       content:
         x-ui:
@@ -1077,13 +1064,13 @@ definitions:
             primary: true
             width: 300
         - stage:
-            width: 100
+            width: 250
     properties:
       stage_id:
         x-relationship:
           type: one-to-one
           target: stage
-          labelField: code
+          labelField: [code, title]
       question: {}
       explanation:
         x-ui:
@@ -1132,7 +1119,7 @@ definitions:
     properties:
       name: {}
       kind:
-        enum: [preplaced, check, draft, cleared]
+        enum: [preplaced, draft, cleared]
       nodes:
         type: array
         x-outputType: 'None'
@@ -1142,19 +1129,19 @@ definitions:
       - nodes
 
   board_node:
-    x-nav:
-      parent: puzzle_board
-      order: 20
+    # Written only by saving a drill (lib/puzzle/board_sync.ts) and by the seed
+    # (scripts/seed-demo.ts): no screens or routes of its own. A board's parts show on its view page.
+    # A stage event names a part by its name (stage_event.target_node_key), not through a FK.
     x-generate:
-      list: true
-      view: true
-      new: true
-      edit: true
-      delete: true
+      list: false
+      view: false
+      new: false
+      edit: false
+      delete: false
       invalidate: false
-      api: true
-      test: true
-      search: true
+      api: false
+      test: false
+      search: false
     x-display:
       table:
         - name:
@@ -1184,18 +1171,16 @@ definitions:
         $ref: "#/definitions/part_type"
 
   board_edge:
-    x-nav:
-      parent: puzzle_board
-      order: 25
+    # Written only by saving a drill and by the seed, like board_node: no screens or routes of its own.
     x-generate:
-      list: true
-      view: true
-      new: true
-      edit: true
-      delete: true
+      list: false
+      view: false
+      new: false
+      edit: false
+      delete: false
       invalidate: false
-      api: true
-      test: true
+      api: false
+      test: false
       search: false
     x-display:
       table:
@@ -1225,45 +1210,6 @@ definitions:
       to_node:
         $ref: "#/definitions/board_node"
 
-  stage_check:
-    x-nav:
-      parent: puzzle_board
-      order: 30
-    x-generate:
-      list: true
-      view: true
-      new: true
-      edit: true
-      delete: true
-      invalidate: false
-      api: true
-      test: true
-      search: false
-    x-display:
-      table:
-        - expected:
-            primary: true
-            width: 100
-        - stage:
-            width: 100
-        - board:
-            width: 200
-    properties:
-      stage_id:
-        x-relationship:
-          labelField: code
-      board_id:
-        x-relationship:
-          type: one-to-one
-          target: board
-          labelField: name
-      expected:
-        enum: [clear, fail]
-      note: {}
-      stage:
-        $ref: "#/definitions/stage"
-      board:
-        $ref: "#/definitions/board"
 
   # One row per (player, stage); the player is creator_id.
   user_stage_progress:
@@ -1295,7 +1241,7 @@ definitions:
     properties:
       stage_id:
         x-relationship:
-          labelField: code
+          labelField: [code, title]
       card_seen_at:
         format: date-time
       cleared_at:
@@ -1314,8 +1260,9 @@ definitions:
       cleared_board:
         $ref: "#/definitions/board"
 
-  # One draft board per (player, stage); the player is creator_id.
-  user_draft:
+  # A drill: one player's board for one stage, kept between visits (one per player and stage;
+  # the player is creator_id).
+  drill:
     x-nav:
       parent: player_record
       order: 20
@@ -1327,11 +1274,10 @@ definitions:
       delete: true
       invalidate: false
       api: true
-      # The layout is drawn and edited by the board (x-custom-component below), which the
-      # generated UI tests cannot fill or read. The specs are hand-written in
-      # prj/cypress/e2e/{,api/,mobile/}user_draft.cy.ts, with their data tasks in
-      # prj/cypress/support/project-tasks.ts.
-      test: false
+      # The generated specs leave the layout (an optional custom component) alone. What the board
+      # does with it -- drawing, editing, writing the board on save -- is tested by hand in
+      # prj/cypress/e2e/{,api/}drill_layout.cy.ts.
+      test: true
       search: false
     # Players see only their own rows through role permissions (grant the player
     # role Creator-scoped access). x-self-only is not used: the generated API spec
@@ -1346,8 +1292,8 @@ definitions:
     properties:
       stage_id:
         x-relationship:
-          labelField: code
-      # The board editor (components/user_draft/layout.tsx) on both the edit and the view page.
+          labelField: [code, title]
+      # The board editor (components/drill/layout.tsx) on both the edit and the view page.
       # Saving writes the board below from it (lib/puzzle/board_sync.ts).
       layout:
         default: "{}"

@@ -1,4 +1,4 @@
-// Custom save-time validation for user_draft (write-once stub, kept in prj/).
+// Custom save-time validation for drill (write-once stub, kept in prj/).
 //
 // The board editor checks the placement rules as the player plays; this runs the same rules
 // (lib/puzzle/rules.ts) again on save, so a request that skips the editor (REST API, a

@@ -1,5 +1,5 @@
 // Server side: read one stage from the database as a StageConfig. Used by the board editor's
-// server action (lib/puzzle/actions.ts) and by the user_draft save hooks, which pass their
+// server action (lib/puzzle/actions.ts) and by the drill save hooks, which pass their
 // transaction client so the read sees the same snapshot as the write.
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
@@ -89,7 +89,7 @@ export async function loadStageConfig(db: Db, stageId: string, extraPartIds: str
     preplaced,
     events: stage.events.map((e) => ({
       tick: e.tick,
-      nodeKey: e.target_node_id ? (nodeKeyById.get(e.target_node_id) ?? null) : null,
+      nodeKey: e.target_node_key || null,
       partTypeId: e.target_part_type_id,
       count: e.target_count,
       recoverAtTick: e.recover_at_tick,

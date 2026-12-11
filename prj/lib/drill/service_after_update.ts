@@ -1,4 +1,4 @@
-// Post-update hook for user_draft (write-once stub, kept in prj/). Runs inside the update
+// Post-update hook for drill (write-once stub, kept in prj/). Runs inside the update
 // transaction: rewrites the draft's board from the saved layout, so the draft and its whole
 // board are saved together (or rolled back together), and records a clear when the saved board
 // clears the stage (lib/puzzle/progress.ts).

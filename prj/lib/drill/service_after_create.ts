@@ -1,4 +1,4 @@
-// Post-create hook for user_draft (write-once stub, kept in prj/). Runs inside the create
+// Post-create hook for drill (write-once stub, kept in prj/). Runs inside the create
 // transaction: creates the draft's board and writes the layout to it — a new draft starts from
 // the stage's pre-placed board unless the request already carried a layout for that stage —
 // and records a clear when the saved board clears the stage (lib/puzzle/progress.ts).

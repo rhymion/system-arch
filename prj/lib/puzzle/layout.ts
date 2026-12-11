@@ -11,7 +11,7 @@ function isInt(v: unknown): v is number {
 }
 
 /**
- * Parse user_draft.layout. Returns null when the text is not a layout at all (bad JSON,
+ * Parse drill.layout. Returns null when the text is not a layout at all (bad JSON,
  * wrong shape); `{}` and the empty string are the empty layout.
  */
 export function parseLayout(text: string | null | undefined): Layout | null {

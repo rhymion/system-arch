@@ -51,11 +51,10 @@
     "nextStage": "Next stage: {code} {title}",
     "nextStageSaves": "Moving on saves this board as well.",
     "lastStage": "This is the last stage. Well done!",
-    "nextStageNative": "Next: {code} {title}. Start it from the drafts list."
+    "nextStageNative": "Next: {code} {title}. Start it from the drills list."
   },
   "ValidationMessages": {
     "boardLayoutMalformed": "The board data cannot be read. Saving starts the board over from the stage's starting state.",
-    "boardEdgeOtherBoard": "{node} is on another board. Lines connect parts of the same board only.",
     "boardRuleUnknownPart": "{node} is not a part of this stage.",
     "boardRuleOutOfGrid": "{node} is outside the {cols} × {rows} board.",
     "boardRuleCellOccupied": "The cell of {node} (column {col}, row {row}) is already taken.",
@@ -67,6 +66,7 @@
     "boardRuleEdgeDuplicate": "There is already a line from {from} to {to}.",
     "boardRuleEdgeNotAllowed": "{from} cannot connect to {to}.",
     "boardRuleTooManyOutgoing": "{node} can have at most {max} outgoing lines.",
-    "boardRuleCycle": "The lines would go round in a loop ({from} → {to})."
+    "boardRuleCycle": "The lines would go round in a loop ({from} → {to}).",
+    "stageEventUnknownNode": "There is no part named {node} on the pre-placed board. Name a part of the pre-placed board as the failure target."
   }
 }

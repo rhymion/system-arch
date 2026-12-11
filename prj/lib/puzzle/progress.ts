@@ -1,5 +1,5 @@
 // Server side: record a stage clear (user_stage_progress) when a saved draft clears its stage.
-// Called from the user_draft save hooks after syncDraftBoard(), inside the same transaction, so a
+// Called from the drill save hooks after syncDraftBoard(), inside the same transaction, so a
 // clear is recorded exactly when a board that clears the stage is saved, by whatever path saved
 // it (the edit page, the REST API, the mobile app).
 //
@@ -25,7 +25,7 @@ export type ClearOutcome = 'notCleared' | 'recorded' | 'notImproved';
  * - A stage without goals cannot be cleared.
  */
 export async function recordDraftClear(tx: Tx, draftId: string): Promise<ClearOutcome> {
-  const draft = await tx.user_draft.findUnique({
+  const draft = await tx.drill.findUnique({
     where: { id: draftId },
     select: { stage_id: true, layout: true, creator_id: true, updater_id: true, creator: { select: { name: true } } },
   });
@@ -82,8 +82,7 @@ async function deleteUnusedClearedBoard(tx: Tx, boardId: string | null): Promise
       id: boardId,
       kind: 'cleared',
       cleared_progresses: { none: {} },
-      user_draft: null,
-      stage_check: null,
+      drill: null,
       preplaced_stages: { none: {} },
     },
   });
