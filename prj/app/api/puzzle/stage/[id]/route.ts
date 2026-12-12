@@ -1,5 +1,5 @@
 // GET /api/puzzle/stage/:id — a stage as the board needs it, for clients without the Web's
-// server actions (the mobile app's board, mobile/components/user_draft/custom/fields/Layout.tsx).
+// server actions (the mobile app's board, mobile/components/drill/custom/fields/Layout.tsx).
 // Read-only. Returns { config, afterClear }:
 //   config     — the stage definition the board draws, checks and simulates (StageConfig)
 //   afterClear — the stage's quiz, the caller's record of it and the next stage (AfterClearInfo)

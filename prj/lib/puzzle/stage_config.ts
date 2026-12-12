@@ -1,8 +1,9 @@
 // Server side: read one stage from the database as a StageConfig. Used by the board editor's
-// server action (lib/puzzle/actions.ts) and by the user_draft save hooks, which pass their
+// server action (lib/puzzle/actions.ts) and by the drill save hooks, which pass their
 // transaction client so the read sees the same snapshot as the write.
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
+import { EMPTY_LAYOUT, parseLayout } from './layout';
 import type { Layout, PartInfo, StageConfig } from './types';
 
 type Db = Pick<PrismaClient, 'stage' | 'part_type'>;
@@ -52,21 +53,14 @@ export async function loadStageConfig(db: Db, stageId: string, extraPartIds: str
       available_parts: true,
       events: { orderBy: { tick: 'asc' } },
       goals: true,
-      preplaced_board: { include: { nodes: { orderBy: { created_at: 'asc' } }, edges: true } },
+      preplaced_board: { select: { layout: true } },
     },
   });
   if (!stage) return null;
 
-  const nodeKeyById = new Map((stage.preplaced_board?.nodes ?? []).map((n) => [n.id, n.name]));
-  const preplaced: Layout = {
-    stageId: stage.id,
-    nodes: (stage.preplaced_board?.nodes ?? []).map((n) => ({
-      key: n.name, partTypeId: n.part_type_id, col: n.col, row: n.row, ...(n.locked ? { locked: true } : {}),
-    })),
-    edges: (stage.preplaced_board?.edges ?? [])
-      .filter((e) => nodeKeyById.has(e.from_node_id) && nodeKeyById.has(e.to_node_id))
-      .map((e) => ({ from: nodeKeyById.get(e.from_node_id)!, to: nodeKeyById.get(e.to_node_id)! })),
-  };
+  // An unreadable board (the board's save refuses one) counts as an empty one.
+  const board = parseLayout(stage.preplaced_board?.layout) ?? EMPTY_LAYOUT;
+  const preplaced: Layout = { ...board, stageId: stage.id };
 
   const parts = await loadParts(db, [
     ...stage.available_parts.map((a) => a.part_type_id),
@@ -89,7 +83,7 @@ export async function loadStageConfig(db: Db, stageId: string, extraPartIds: str
     preplaced,
     events: stage.events.map((e) => ({
       tick: e.tick,
-      nodeKey: e.target_node_id ? (nodeKeyById.get(e.target_node_id) ?? null) : null,
+      nodeKey: e.target_node_key || null,
       partTypeId: e.target_part_type_id,
       count: e.target_count,
       recoverAtTick: e.recover_at_tick,

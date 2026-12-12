@@ -5,7 +5,7 @@ export type BehaviorKindCode = 'source' | 'processor' | 'balancer' | 'cache' | '
 export type TrafficPatternCode = 'constant' | 'spike';
 export type GoalKindCode = 'success_rate' | 'success_rate_after_event' | 'max_monthly_cost' | 'require_reach';
 
-/** One part placed on the board. `key` is unique inside a layout and becomes board_node.name. */
+/** One part placed on the board. `key` is unique inside a layout: the part's name (stage_event.target_node_key names one). */
 export type LayoutNode = {
   key: string;
   partTypeId: string;
@@ -17,7 +17,7 @@ export type LayoutNode = {
 
 export type LayoutEdge = { from: string; to: string };
 
-/** What user_draft.layout holds (as JSON text): the board being edited, for one stage. */
+/** A board as JSON text: board.layout (stageId null), drill.layout and user_stage_progress.solution (the stage played). */
 export type Layout = {
   stageId: string | null;
   nodes: LayoutNode[];

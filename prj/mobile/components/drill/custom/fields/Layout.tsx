@@ -1,4 +1,4 @@
-// Native counterpart of components/user_draft/layout.tsx (x-custom-component of user_draft.layout),
+// Native counterpart of components/drill/layout.tsx (x-custom-component of drill.layout),
 // kept in prj/. Hand-maintained: the generator created this file once and never overwrites it.
 //
 // The board of a draft on the mobile app: the stage's task, the grid with its parts and lines,
@@ -6,7 +6,7 @@
 // the placement rules as you go, "実行" with a playback, the result, and after a clear the stage's
 // quiz. The rules, the simulation and the layout format are the Web's own modules (lib/puzzle/,
 // reached through metro.config.js), so both apps play the same game. The stage comes from
-// GET /api/puzzle/stage/:id. Under the board, the layout's saved text, as on the Web form.
+// GET /api/puzzle/stage/:id. Under the board, the layout's saved text (the Web form shows the board only).
 //
 // Lines are drawn as rotated thin views (the app has no SVG library); they are selected for
 // deletion from the list under the board, which is easier to hit with a finger anyway.

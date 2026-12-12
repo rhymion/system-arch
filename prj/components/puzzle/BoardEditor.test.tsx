@@ -17,7 +17,9 @@ vi.mock('@/lib/puzzle/actions', () => ({
   getStageConfig: (id: string) => getStageConfig(id),
   getAfterClearInfo: (id: string) => getAfterClearInfo(id),
   openStage: vi.fn(),
+  saveDraftAndOpenStage: (...args: unknown[]) => saveDraftAndOpenStage(...args),
 }));
+const saveDraftAndOpenStage = vi.fn();
 vi.mock('@/i18n/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 // Stage 1-2: the user is pre-placed at (1,0); one web server and one database may be placed.
@@ -120,6 +122,27 @@ describe('BoardEditor', () => {
     expect(screen.getByText(/PuzzleBoard:successRate\{"rate":"100"\}/)).toBeTruthy();
     // a clear leads on to the quiz and the next stage
     expect(getAfterClearInfo).toHaveBeenCalledWith(config.stageId);
+  });
+
+  it('on the edit form, "Next stage" of a recorded clear saves the board as it is now', async () => {
+    getAfterClearInfo.mockResolvedValue({
+      quiz: null,
+      progress: { clearedAt: '2026-11-29T00:00:00.000Z', bestCost: 40000 },
+      nextStage: { id: 'stage-2', code: '1-3', title: '次のお題' },
+    });
+    saveDraftAndOpenStage.mockResolvedValue({ ok: true, draftId: 'draft-9' });
+    render(<BoardEditor value={start} onChange={vi.fn()} draftId="draft-1" />);
+    await waitFor(() => expect(paletteButton('Webサーバー')).toBeTruthy());
+    fireEvent.click(paletteButton('Webサーバー'));
+    fireEvent.click(cell(1, 2));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /PuzzleBoard:nextStage/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /PuzzleBoard:nextStage/ }));
+
+    await waitFor(() => expect(saveDraftAndOpenStage).toHaveBeenCalled());
+    const [draftId, base, now, next] = saveDraftAndOpenStage.mock.calls[0];
+    expect([draftId, base, next]).toEqual(['draft-1', start, 'stage-2']);
+    expect(parseLayout(now as string)!.nodes.some((n) => n.col === 1 && n.row === 2)).toBe(true);
   });
 
   it('is read-only without onChange: no palette and no delete button', async () => {

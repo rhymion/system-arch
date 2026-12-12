@@ -6,20 +6,21 @@
 //
 // What it writes:
 //   - permissions for the puzzle entities: Administrator (everything), an
-//     "編集者" role (parts / chapters / stages / boards), a "プレイヤー" role
-//     (read the content, create own progress / drafts / boards) and Creator
-//     (read / update / delete the rows a user created);
+//     "編集者" role (parts / chapters / stages / pre-placed boards), a "プレイヤー" role
+//     (read the content and the pre-placed boards, create own drills) and Creator
+//     (read / update / delete the drills a user created, read their own clear records). Clear
+//     records are written only by the drill save (lib/puzzle/progress.ts), so no player may
+//     create or change one through the API;
 //   - two demo users: editor@example.com and player@example.com (password123);
 //   - the parts of requirements §5 and the 3 chapters / 10 stages of requirements §9, with
-//     pre-placed boards, failure events, goals, unlock cards, quizzes and check boards
-//     (one configuration that clears and one that does not, per stage). The content itself
-//     lives in lib/puzzle/demo_stages.ts, which lib/puzzle/demo_stages.test.ts checks against
-//     the simulation;
-//   - one cleared stage and one draft for the demo player.
+//     pre-placed boards, failure events, goals, unlock cards and quizzes. The content itself
+//     lives in lib/puzzle/demo_stages.ts, whose check configurations (one that clears and one
+//     that does not, per stage) lib/puzzle/demo_stages.test.ts runs through the simulation;
+//   - one cleared stage and one drill for the demo player.
 //
 // Idempotent: every row is found by its natural key (part code, chapter
 // sort_order, stage code, board name, user email) and updated in place; the
-// children of a demo stage / board are replaced on each run. Rows that are not
+// children of a demo stage are replaced on each run. Rows that are not
 // part of the demo are never touched, except demo rows an earlier version of this
 // script wrote (OBSOLETE_PART_CODES, stages missing from DEMO_STAGES are left alone).
 //
@@ -29,14 +30,12 @@ import path from 'node:path';
 import { loadEnvConfig } from '@next/env';
 loadEnvConfig(path.resolve(process.cwd()), process.env.NODE_ENV !== 'production');
 import { PrismaClient } from '@/app/generated/prisma/client';
-import type { BoardKind } from '@/app/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { hashPassword } from '../lib/auth/bcrypt-cost';
 import { pinSslModeVerifyFull } from '../lib/db-url';
 import { DEMO_CHAPTERS, DEMO_PARTS, DEMO_STAGES, GRID_COLS, GRID_ROWS, TICKS, toLayout } from '../lib/puzzle/demo_stages';
 import type { DemoStage } from '../lib/puzzle/demo_stages';
 import { serializeLayout } from '../lib/puzzle/layout';
-import { syncDraftBoard } from '../lib/puzzle/board_sync';
 import type { Layout } from '../lib/puzzle/types';
 
 if (process.env.NODE_ENV === 'production') {
@@ -59,17 +58,17 @@ const OBSOLETE_PART_CODES = ['client'];
 
 // ── Permissions ──────────────────────────────────────────────────────────────
 
-const CONTENT_ENTITIES = ['part_type', 'chapter', 'stage', 'explanation_card', 'quiz', 'stage_check'];
-const BOARD_ENTITIES = ['board', 'board_node', 'board_edge'];
-const PLAYER_ENTITIES = ['user_stage_progress', 'user_draft'];
+const CONTENT_ENTITIES = ['part_type', 'chapter', 'stage', 'explanation_card', 'quiz'];
+const BOARD_ENTITIES = ['board'];
+const PLAYER_ENTITIES = ['user_stage_progress', 'drill'];
 const ALL_PUZZLE_ENTITIES = [...CONTENT_ENTITIES, ...BOARD_ENTITIES, ...PLAYER_ENTITIES];
 
 type Flags = { create: boolean; read: boolean; update: boolean; delete: boolean; import?: boolean };
 const FULL: Flags = { create: true, read: true, update: true, delete: true, import: true };
 const READ: Flags = { create: false, read: true, update: false, delete: false };
-const CREATE_READ: Flags = { create: true, read: true, update: false, delete: false };
 const CREATE_ONLY: Flags = { create: true, read: false, update: false, delete: false };
 const OWN_ROWS: Flags = { create: false, read: true, update: true, delete: true };
+const NONE: Flags = { create: false, read: false, update: false, delete: false };
 
 async function findOrCreateRole(name: string, description: string, actorId: string) {
   const existing = await prisma.role.findFirst({ where: { name } });
@@ -113,16 +112,20 @@ async function seedRoles(actorId: string) {
   for (const entity of CONTENT_ENTITIES) {
     await grant(playerRole.id, entity, READ, actorId);
   }
-  // Players read pre-placed boards and create their own draft / cleared boards.
+  // Players read the pre-placed boards and create their own drills. A clear record is written by
+  // the drill save only (lib/puzzle/progress.ts). The grants an earlier version of this script
+  // gave (board create, record create) are taken back.
   for (const entity of BOARD_ENTITIES) {
-    await grant(playerRole.id, entity, CREATE_READ, actorId);
+    await grant(playerRole.id, entity, READ, actorId);
   }
-  for (const entity of PLAYER_ENTITIES) {
-    await grant(playerRole.id, entity, CREATE_ONLY, actorId);
-  }
-  // Creator: every user reads / updates / deletes the rows they created.
-  for (const entity of [...BOARD_ENTITIES, ...PLAYER_ENTITIES]) {
-    await grant(creatorRole.id, entity, OWN_ROWS, actorId);
+  await grant(playerRole.id, 'drill', CREATE_ONLY, actorId);
+  await grant(playerRole.id, 'user_stage_progress', NONE, actorId);
+  // Creator: every user reads / updates / deletes the drills they created and reads their own
+  // clear records. Pre-placed boards are the editors'.
+  await grant(creatorRole.id, 'drill', OWN_ROWS, actorId);
+  await grant(creatorRole.id, 'user_stage_progress', READ, actorId);
+  for (const entity of BOARD_ENTITIES) {
+    await grant(creatorRole.id, entity, NONE, actorId);
   }
   return { editorRole, playerRole };
 }
@@ -189,7 +192,6 @@ async function removeObsoleteParts() {
     const rows = await prisma.part_type.findMany({
       where: {
         code,
-        board_nodes: { none: {} },
         unlocked_stages: { none: {} },
         stage_available_parts: { none: {} },
         stage_events: { none: {} },
@@ -198,6 +200,14 @@ async function removeObsoleteParts() {
       select: { id: true },
     });
     for (const { id } of rows) {
+      // Boards are JSON text: a part on any of them keeps its type (as part_type's delete check does).
+      const needle = `"partTypeId":${JSON.stringify(id)}`;
+      const [onBoards, onDrills, onClears] = await Promise.all([
+        prisma.board.count({ where: { layout: { contains: needle } } }),
+        prisma.drill.count({ where: { layout: { contains: needle } } }),
+        prisma.user_stage_progress.count({ where: { solution: { contains: needle } } }),
+      ]);
+      if (onBoards + onDrills + onClears > 0) continue;
       await prisma.part_type.update({ where: { id }, data: { connectable_to: { set: [] }, connectable_from: { set: [] } } });
       await prisma.part_type.delete({ where: { id } });
     }
@@ -206,45 +216,13 @@ async function removeObsoleteParts() {
 
 // ── Boards ───────────────────────────────────────────────────────────────────
 
-/** Find (by name + kind + owner) or create a board, then replace its nodes and edges with `layout`. */
-async function writeBoard(name: string, kind: BoardKind, layout: Layout, actorId: string) {
-  const existing = await prisma.board.findFirst({ where: { name, kind, creator_id: actorId } });
-  const board = existing
-    ? await prisma.board.update({ where: { id: existing.id }, data: { updater_id: actorId } })
-    : await prisma.board.create({ data: { name, kind, creator_id: actorId, updater_id: actorId } });
-
-  // Edges cascade with their nodes; a stage_event naming a node must be removed first (onDelete: Restrict).
-  await prisma.stage_event.deleteMany({ where: { target_node: { board_id: board.id } } });
-  await prisma.board_node.deleteMany({ where: { board_id: board.id } });
-
-  const nodeIds = new Map<string, string>();
-  for (const n of layout.nodes) {
-    const created = await prisma.board_node.create({
-      data: {
-        board_id: board.id,
-        part_type_id: n.partTypeId,
-        name: n.key,
-        col: n.col,
-        row: n.row,
-        locked: n.locked ?? false,
-        creator_id: actorId,
-        updater_id: actorId,
-      },
-    });
-    nodeIds.set(n.key, created.id);
-  }
-  if (layout.edges.length) {
-    await prisma.board_edge.createMany({
-      data: layout.edges.map((e) => ({
-        board_id: board.id,
-        from_node_id: nodeIds.get(e.from)!,
-        to_node_id: nodeIds.get(e.to)!,
-        creator_id: actorId,
-        updater_id: actorId,
-      })),
-    });
-  }
-  return { board, nodeIds };
+/** Find (by name + owner) or create a pre-placed board, and give it `layout`. */
+async function writeBoard(name: string, layout: Layout, actorId: string) {
+  const text = serializeLayout(layout);
+  const existing = await prisma.board.findFirst({ where: { name, creator_id: actorId } });
+  return existing
+    ? prisma.board.update({ where: { id: existing.id }, data: { layout: text, updater_id: actorId } })
+    : prisma.board.create({ data: { name, layout: text, creator_id: actorId, updater_id: actorId } });
 }
 
 // ── Chapters and stages (requirements §3, §9) ────────────────────────────────
@@ -255,7 +233,7 @@ async function seedStage(s: DemoStage, chapterId: string, parts: Map<string, str
     if (!id) throw new Error(`seed-demo: stage ${s.code} refers to unknown part ${code}`);
     return id;
   };
-  const { board: preplaced, nodeIds } = await writeBoard(`${s.code} 初期配置`, 'preplaced', toLayout(s.preplaced, null, partId), actorId);
+  const preplaced = await writeBoard(`${s.code} 初期配置`, toLayout(s.preplaced, null, partId), actorId);
 
   const data = {
     chapter_id: chapterId,
@@ -291,7 +269,7 @@ async function seedStage(s: DemoStage, chapterId: string, parts: Map<string, str
         tick: e.tick,
         event_type: 'fail',
         // Either a named pre-placed node or a part type + count, never both.
-        target_node_id: e.node ? nodeIds.get(e.node)! : null,
+        target_node_key: e.node ?? null,
         target_part_type_id: e.node ? null : partId(e.part!),
         target_count: e.node ? null : (e.count ?? 1),
         recover_at_tick: e.recoverAt ?? null,
@@ -330,16 +308,6 @@ async function seedStage(s: DemoStage, chapterId: string, parts: Map<string, str
     data: s.quiz.choices.map(([text, is_correct], i) => ({ quiz_id: quiz.id, sort_order: i + 1, text, is_correct })),
   });
 
-  // Check boards (requirements §14): drop the old checks and their boards, then write the current ones.
-  const oldChecks = await prisma.stage_check.findMany({ where: { stage_id: stage.id }, select: { board_id: true } });
-  await prisma.stage_check.deleteMany({ where: { stage_id: stage.id } });
-  await prisma.board.deleteMany({ where: { id: { in: oldChecks.map((c) => c.board_id) } } });
-  for (const [i, check] of s.checks.entries()) {
-    const { board } = await writeBoard(`${s.code} 検証 ${i + 1}（${check.expected}）`, 'check', toLayout(check.board, null, partId), actorId);
-    await prisma.stage_check.create({
-      data: { stage_id: stage.id, board_id: board.id, expected: check.expected, note: check.note, creator_id: actorId, updater_id: actorId },
-    });
-  }
   return stage.id;
 }
 
@@ -372,14 +340,13 @@ async function seedPlayerRecords(playerId: string, parts: Map<string, string>, s
 
   // 1-1: cleared with its "clear" check configuration.
   const solution = stage11.checks.find((c) => c.expected === 'clear')!;
-  const { board: cleared } = await writeBoard('1-1 クリア時の構成（player）', 'cleared', toLayout(solution.board, null, partId), playerId);
   const stage11Id = stages.get('1-1')!;
   const progress = {
     card_seen_at: earlier,
     cleared_at: now,
     best_cost: DEMO_PARTS.find((p) => p.code === 'webserver')!.monthlyCost,
     cleared_stage_revision: 1,
-    cleared_board_id: cleared.id,
+    solution: serializeLayout(toLayout(solution.board, stage11Id, partId)),
     updater_id: playerId,
   };
   await prisma.user_stage_progress.upsert({
@@ -388,8 +355,8 @@ async function seedPlayerRecords(playerId: string, parts: Map<string, string>, s
     create: { ...progress, stage_id: stage11Id, creator_id: playerId },
   });
 
-  // 1-2: card seen, and a half-built draft (the web server is placed and connected, the
-  // database is not there yet). The draft's board is written the way the app saves it.
+  // 1-2: card seen, and a half-built drill (the web server is placed and connected, the
+  // database is not there yet).
   const stage12Id = stages.get('1-2')!;
   await prisma.user_stage_progress.upsert({
     where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage12Id } },
@@ -401,12 +368,11 @@ async function seedPlayerRecords(playerId: string, parts: Map<string, string>, s
     stage12Id,
     partId,
   );
-  const draft = await prisma.user_draft.upsert({
+  await prisma.drill.upsert({
     where: { creator_id_stage_id: { creator_id: playerId, stage_id: stage12Id } },
     update: { layout: serializeLayout(draftLayout), updater_id: playerId },
     create: { stage_id: stage12Id, layout: serializeLayout(draftLayout), creator_id: playerId, updater_id: playerId },
   });
-  await prisma.$transaction((tx) => syncDraftBoard(tx, draft.id, { createBoard: true }));
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
