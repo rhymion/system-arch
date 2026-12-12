@@ -131,7 +131,6 @@ describe('Drill pages: the board', () => {
           cy.contains(exactRe(deps.stage.name)).scrollIntoView().should('be.visible');
           cy.task<any>('db:readDrillBoard', records[0].id).then((saved) => {
             expect(saved.layout.stageId).to.eq(deps.stage.id);
-            expect(saved.board.id).to.eq(records[0].board_id);
           });
           cy.contains(exactRe(deps.stage.name)).click();
           cy.url().should('include', '/drill/view');

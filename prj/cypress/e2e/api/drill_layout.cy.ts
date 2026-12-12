@@ -2,8 +2,8 @@
 //
 // The generated API spec (cypress/e2e/api/drill.cy.ts) covers the CRUD, bulk, permission and
 // export tests. This spec covers what the save hooks do with the layout: start from the stage's
-// pre-placed board, write the layout to the drill's board, reject a layout that breaks the
-// stage's placement rules (lib/puzzle/board_sync.ts, lib/drill/service_validation_custom.ts).
+// pre-placed board, keep a layout for the drill's stage, reject a layout that breaks the
+// stage's placement rules (lib/puzzle/drill_sync.ts, lib/drill/service_validation_custom.ts).
 // Data: prj/cypress/support/drill_fixtures.ts.
 import { TEST_API_KEY } from '../../support/test-credentials';
 
@@ -34,7 +34,6 @@ describe('API: Drill layout', () => {
               nodes: [{ key: 'src', partTypeId: deps.source.id, col: 0, row: 0, locked: true }],
               edges: [],
             });
-            expect(saved.board.kind).to.eq('draft');
             expect(saved.nodes).to.deep.eq([{ name: 'src', part_type_id: deps.source.id, col: 0, row: 0, locked: true }]);
           });
         });
@@ -53,7 +52,7 @@ describe('API: Drill layout', () => {
       expectStartingBoard((deps) => JSON.stringify({ stageId: deps.stage2.id, nodes: [], edges: [] }));
     });
 
-    it('L2 a layout for the drill\'s stage is saved and written to its board', () => {
+    it('L2 a layout for the drill\'s stage is saved as it was sent', () => {
       cy.task<any>('db:populateDrillLayoutDependencies').then((deps) => {
         const layout = {
           stageId: deps.stage.id,
@@ -101,7 +100,7 @@ describe('API: Drill layout', () => {
       });
     });
 
-    it('L4 moving a drill to another stage starts its board over from that stage, on the same board', () => {
+    it('L4 moving a drill to another stage starts its board over from that stage', () => {
       cy.task<any>('db:populateDrillLayoutDependencies').then((deps) => {
         cy.task<any[]>('db:populateDrillLayout', 1).then((records) => {
           cy.request({
@@ -113,7 +112,6 @@ describe('API: Drill layout', () => {
             expect(res.status).to.eq(200);
             cy.task<any>('db:readDrillBoard', records[0].id).then((saved) => {
               expect(saved.layout.stageId).to.eq(deps.stage2.id);
-              expect(saved.board.id, 'the drill keeps its board').to.eq(records[0].board_id);
               expect(saved.nodes).to.have.length(1);
             });
           });

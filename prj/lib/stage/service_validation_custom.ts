@@ -3,19 +3,21 @@
 // The stage's pre-placed board must fit the stage as it is being saved: every part inside the
 // grid (grid_cols × grid_rows), one per cell, connected only as the parts allow, and no more of
 // an available part than its max_count (which counts the pre-placed ones). Checked here because
-// the grid, the available parts and the board are chosen on this form; the board's rows have no
-// admin pages of their own (they come from the seed). See lib/puzzle/stage_boards.ts.
+// the grid, the available parts and the board are chosen on this form. A board saved on its own
+// pages is checked against the stages that use it (lib/board/service_validation_custom.ts). See
+// lib/puzzle/stage_boards.ts.
 //
-// A failure event that names a part (stage_event.target_node_key) must name a part of that board:
-// the part stops on the player's copy of it, found by the same name.
+// A failure event that names a part (stage_event.target_node_key) must name a part of that board,
+// when the stage has one: the part stops on the player's copy of it, found by the same name.
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
 import { AppError } from '@/lib/_errors';
 import { throwRuleIssue } from '@/lib/puzzle/rule_errors';
-import { loadBoardLayout, preplacedBoardIssues } from '@/lib/puzzle/stage_boards';
+import { EMPTY_LAYOUT, parseLayout } from '@/lib/puzzle/layout';
+import { preplacedBoardIssues } from '@/lib/puzzle/stage_boards';
 import { loadParts } from '@/lib/puzzle/stage_config';
 
-type Tx = Pick<PrismaClient, 'part_type' | 'board_node' | 'board_edge'>;
+type Tx = Pick<PrismaClient, 'part_type' | 'board'>;
 
 function availableOf(data: Record<string, unknown>): { partTypeId: string; maxCount: number }[] {
   const items = Array.isArray(data.available_parts) ? data.available_parts : [];
@@ -46,14 +48,20 @@ export async function validateCustomRules(
   const boardId = typeof data.preplaced_board_id === 'string' && data.preplaced_board_id !== '' ? data.preplaced_board_id : null;
   const gridCols = typeof data.grid_cols === 'number' ? data.grid_cols : null;
   const gridRows = typeof data.grid_rows === 'number' ? data.grid_rows : null;
-  if (!boardId || gridCols === null || gridRows === null) return;
+  const board = boardId ? await tx.board.findUnique({ where: { id: boardId }, select: { layout: true } }) : null;
+  // The board's save refuses unreadable text; a board that is gone is reported by the FK check.
+  const layout = parseLayout(board?.layout) ?? EMPTY_LAYOUT;
 
-  const { layout } = await loadBoardLayout(tx, boardId);
+  // A stage without a pre-placed board (or with an empty one) has nothing to check: an event that
+  // names a part then stops nothing, like one naming a part the player has not placed.
   if (!layout.nodes.length) return;
-  const available = availableOf(data);
-  const parts = await loadParts(tx, [...layout.nodes.map((n) => n.partTypeId), ...available.map((a) => a.partTypeId)]);
-  const issues = preplacedBoardIssues(layout, { gridCols, gridRows, parts, available });
-  if (issues.length) throwRuleIssue(issues[0], issues[0].code === 'outOfGrid' ? 'grid_cols' : 'preplaced_board_id');
+
+  if (gridCols !== null && gridRows !== null) {
+    const available = availableOf(data);
+    const parts = await loadParts(tx, [...layout.nodes.map((n) => n.partTypeId), ...available.map((a) => a.partTypeId)]);
+    const issues = preplacedBoardIssues(layout, { gridCols, gridRows, parts, available });
+    if (issues.length) throwRuleIssue(issues[0], issues[0].code === 'outOfGrid' ? 'grid_cols' : 'preplaced_board_id');
+  }
 
   const keys = new Set(layout.nodes.map((n) => n.key));
   const unknown = eventNodeKeysOf(data).find((key) => !keys.has(key));

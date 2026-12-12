@@ -143,10 +143,6 @@ model user {
   updated_quizs                quiz[]                @relation("QuizUpdater")
   created_boards               board[]               @relation("BoardCreator")
   updated_boards               board[]               @relation("BoardUpdater")
-  created_board_nodes          board_node[]          @relation("BoardNodeCreator")
-  updated_board_nodes          board_node[]          @relation("BoardNodeUpdater")
-  created_board_edges          board_edge[]          @relation("BoardEdgeCreator")
-  updated_board_edges          board_edge[]          @relation("BoardEdgeUpdater")
   created_user_stage_progresss user_stage_progress[] @relation("UserStageProgressCreator")
   updated_user_stage_progresss user_stage_progress[] @relation("UserStageProgressUpdater")
   created_drills               drill[]               @relation("DrillCreator")
@@ -900,12 +896,17 @@ model VerificationToken {
 // - json columns (params, traffic_params) -> String holding JSON text (the generator does not
 //   expose Prisma Json); validated against the kind's params_schema in service_validation.ts.
 // - part_connection_rule -> implicit self many-to-many on part_type.
-// - board / board_node get a `name` (display label, and the key stage_event.target_node_key names a node by).
-// - Composite FK board_edge -> board_node(board_id, id), the stage_event target CHECK and the
-//   "exactly one correct quiz choice" partial unique index are not expressible here; they are
-//   checked in the application (service_validation.ts).
-// - part_type.code, stage(chapter_id, sort_order), stage.preplaced_board_id and
-//   board_node(board_id, col, row) are plain indexes, not unique: the generated Cypress
+// - board gets a `name` (display label).
+// - board_node / board_edge -> board.layout, the board as JSON text (lib/puzzle/types.ts Layout):
+//   a part is a layout node named by its key (stage_event.target_node_key names one), a
+//   connection is a pair of keys. The editor reads and writes the whole board at once, and the
+//   generated board service saves it like any other column. A part type a layout uses cannot be
+//   deleted (lib/part_type/service_validation_delete.ts), which the node's FK used to enforce.
+// - Only pre-placed boards are rows of `board`; a drill's board is drill.layout and the board of
+//   a player's best clear is user_stage_progress.solution. BoardKind is dropped with them.
+// - The stage_event target CHECK and the "exactly one correct quiz choice" partial unique index
+//   are not expressible here; they are checked in the application (service_validation.ts).
+// - part_type.code and stage(chapter_id, sort_order) are plain indexes, not unique: the generated Cypress
 //   helpers key each fixture row on one column only (name, else the unique key) and give
 //   every other unique column the same literal, so a 2nd unique key fails P2002 in the
 //   generated tests. Their uniqueness is checked in the application.
@@ -940,12 +941,6 @@ enum StageEventType {
   fail
 }
 
-enum BoardKind {
-  preplaced
-  draft
-  cleared
-}
-
 model part_type {
   id                    String                  @id @default(cuid())
   code                  String
@@ -968,7 +963,6 @@ model part_type {
   stage_available_parts stage_available_part[]
   stage_events          stage_event[]
   stage_goals           stage_goal[]
-  board_nodes           board_node[]
   created_at            DateTime                @default(now()) @db.Timestamptz(0)
   updated_at            DateTime                @updatedAt @db.Timestamptz(0)
   creator_id            String
@@ -1050,7 +1044,8 @@ model stage {
   updater_id          String
   updater             user                   @relation("StageUpdater", fields: [updater_id], references: [id])
 
-  // ER: UK(chapter_id, sort_order) and UK(preplaced_board_id) -- checked in the app
+  // ER: UK(chapter_id, sort_order) -- checked in the app. The ER's UK(preplaced_board_id) is
+  // dropped: stages may share a pre-placed board.
   @@index([chapter_id, sort_order])
   @@index([unlock_part_type_id])
   @@index([preplaced_board_id])
@@ -1085,9 +1080,9 @@ model stage_event {
   target_part_type_id String?
   target_part_type    part_type?     @relation(fields: [target_part_type_id], references: [id], onDelete: Restrict)
   target_count        Int?
-  // The name (board_node.name, the layout key) of a part on the stage's pre-placed board, e.g.
-  // "webserver-1". A name, not a FK: the part stops on the player's copy of that board, and
-  // board_node has no pages or routes to pick it from (checked in lib/stage/service_validation_custom.ts).
+  // The key of a part on the stage's pre-placed board (a node of board.layout), e.g.
+  // "webserver-1": the part stops on the player's copy of that board (checked in
+  // lib/stage/service_validation_custom.ts).
   target_node_key     String?
   // NULL = never recovers
   recover_at_tick     Int?
@@ -1165,15 +1160,14 @@ model quiz_choice {
   @@index([quiz_id])
 }
 
+// A pre-placed board: the parts a stage starts with. Stages may share one.
+// `layout` is the board as JSON text (lib/puzzle/types.ts Layout, stageId null), edited on the
+// board's own pages with the board editor (components/board/layout.tsx).
 model board {
   id              String                @id @default(cuid())
   name            String
-  kind            BoardKind
-  nodes           board_node[]
-  edges           board_edge[]
+  layout          String                @default("{}")
   preplaced_stages stage[]              @relation("StagePreplacedBoard")
-  drill           drill?
-  cleared_progresses user_stage_progress[]
   created_at      DateTime              @default(now()) @db.Timestamptz(0)
   updated_at      DateTime              @updatedAt @db.Timestamptz(0)
   creator_id      String
@@ -1186,57 +1180,6 @@ model board {
   @@index([name])
 }
 
-model board_node {
-  id           String        @id @default(cuid())
-  board_id     String
-  board        board         @relation(fields: [board_id], references: [id], onDelete: Cascade)
-  part_type_id String
-  part_type    part_type     @relation(fields: [part_type_id], references: [id], onDelete: Restrict)
-  // display label and layout key, e.g. "web-1" (stage_event.target_node_key names a node by it)
-  name         String
-  col          Int
-  row          Int
-  locked       Boolean       @default(false)
-  edges_from   board_edge[]  @relation("BoardEdgeFrom")
-  edges_to     board_edge[]  @relation("BoardEdgeTo")
-  created_at   DateTime      @default(now()) @db.Timestamptz(0)
-  updated_at   DateTime      @updatedAt @db.Timestamptz(0)
-  creator_id   String
-  creator      user          @relation("BoardNodeCreator", fields: [creator_id], references: [id])
-  updater_id   String
-  updater      user          @relation("BoardNodeUpdater", fields: [updater_id], references: [id])
-
-  // ER: UK(board_id, col, row) -- checked in the app
-  @@index([board_id, col, row])
-  @@index([part_type_id])
-  @@index([creator_id])
-  @@index([updater_id])
-  @@index([name])
-}
-
-model board_edge {
-  id           String     @id @default(cuid())
-  board_id     String
-  board        board      @relation(fields: [board_id], references: [id], onDelete: Cascade)
-  from_node_id String
-  from_node    board_node @relation("BoardEdgeFrom", fields: [from_node_id], references: [id], onDelete: Cascade)
-  to_node_id   String
-  to_node      board_node @relation("BoardEdgeTo", fields: [to_node_id], references: [id], onDelete: Cascade)
-  created_at   DateTime   @default(now()) @db.Timestamptz(0)
-  updated_at   DateTime   @updatedAt @db.Timestamptz(0)
-  creator_id   String
-  creator      user       @relation("BoardEdgeCreator", fields: [creator_id], references: [id])
-  updater_id   String
-  updater      user       @relation("BoardEdgeUpdater", fields: [updater_id], references: [id])
-
-  @@unique([board_id, from_node_id, to_node_id])
-  @@index([board_id])
-  @@index([from_node_id])
-  @@index([to_node_id])
-  @@index([creator_id])
-  @@index([updater_id])
-}
-
 // One row per (player, stage). The player is creator_id.
 model user_stage_progress {
   id                     String    @id @default(cuid())
@@ -1246,8 +1189,9 @@ model user_stage_progress {
   cleared_at             DateTime? @db.Timestamptz(0)
   best_cost              Int?
   cleared_stage_revision Int?
-  cleared_board_id       String?
-  cleared_board          board?    @relation(fields: [cleared_board_id], references: [id], onDelete: SetNull)
+  // The board of the best clear (JSON text, lib/puzzle/types.ts Layout), written with the clear
+  // by the drill save (lib/puzzle/progress.ts).
+  solution         String?
   created_at             DateTime  @default(now()) @db.Timestamptz(0)
   updated_at             DateTime  @updatedAt @db.Timestamptz(0)
   creator_id             String
@@ -1258,7 +1202,6 @@ model user_stage_progress {
   @@unique([creator_id, stage_id])
   @@index([creator_id])
   @@index([stage_id])
-  @@index([cleared_board_id])
   @@index([updater_id])
   @@index([cleared_at])
   @@index([best_cost])
@@ -1266,16 +1209,14 @@ model user_stage_progress {
 
 // A drill: one player's board for one stage, kept between visits (one per player and stage; the
 // player is creator_id). Named user_draft in the ER diagram.
-// `layout` is the board as the board editor edits it (JSON text, lib/puzzle/types.ts Layout).
-// Each save rewrites `board` (its board_node / board_edge rows) from it in the same transaction
-// (lib/puzzle/board_sync.ts); the board is created by that save, hence nullable here.
+// `layout` is the drill's board as the board editor edits it (JSON text, lib/puzzle/types.ts
+// Layout). A save with an empty layout, or one for another stage, stores the stage's pre-placed
+// board instead (lib/puzzle/drill_sync.ts, in the save transaction).
 model drill {
   id         String   @id @default(cuid())
   stage_id   String
   stage      stage    @relation(fields: [stage_id], references: [id], onDelete: Cascade)
   layout     String   @default("{}")
-  board_id   String?  @unique
-  board      board?   @relation(fields: [board_id], references: [id], onDelete: SetNull)
   created_at DateTime @default(now()) @db.Timestamptz(0)
   updated_at DateTime @updatedAt @db.Timestamptz(0)
   creator_id String

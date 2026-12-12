@@ -1,8 +1,6 @@
 {
   "EntityLabel": {
-    "board": "盤面",
-    "boardNode": "盤面の部品",
-    "boardEdge": "盤面の線",
+    "board": "初期配置",
     "chapter": "章",
     "explanationCard": "解説カード",
     "partType": "部品",
@@ -12,7 +10,7 @@
     "userStageProgress": "ステージ進捗"
   },
   "Nav": {
-    "board": "盤面",
+    "board": "初期配置",
     "chapter": "章",
     "explanationCard": "解説カード",
     "partType": "部品",
@@ -30,36 +28,30 @@
     "availableParts": "使える部品",
     "behaviorKind": "動き方",
     "bestCost": "最安コスト",
-    "board": "盤面",
     "cardSeenAt": "解説カード閲覧日時",
     "chapter": "章",
     "choices": "選択肢",
     "clearedAt": "クリア日時",
-    "clearedBoard": "クリア時の構成",
     "clearedStageRevision": "クリア時のステージ版",
     "code": "コード",
     "content": "本文",
     "col": "列",
     "connectableFrom": "つなぎ元にできる部品",
     "connectableTo": "つなぎ先にできる部品",
-    "edges": "線",
     "eventType": "種類",
     "events": "障害",
     "explanation": "解説",
-    "fromNode": "つなぎ元",
     "goalKind": "条件の種類",
     "goals": "クリア条件",
     "gridCols": "列数",
     "gridRows": "行数",
     "icon": "アイコン",
     "isCorrect": "正解",
-    "kind": "種類",
     "label": "表示名",
     "locked": "固定",
     "maxCount": "上限数",
     "maxOutgoing": "つなぎ先の上限",
     "monthlyCost": "月額コスト（円）",
-    "nodes": "部品",
     "numericValue": "数値",
     "behaviorParams": "パラメータ（JSON）",
     "partType": "部品",
@@ -79,12 +71,12 @@
     "text": "本文",
     "tick": "tick",
     "ticks": "tick数",
-    "toNode": "つなぎ先",
     "trafficParams": "トラフィック設定（JSON）",
     "trafficPattern": "トラフィック波形",
     "unlockPartType": "解放する部品",
-    "layout": "盤面データ",
-    "targetNodeKey": "対象の部品の名前"
+    "layout": "盤面",
+    "targetNodeKey": "対象の部品の名前",
+    "solution": "クリア時の盤面"
   },
   "BehaviorKind": {
     "source": "発生源",
@@ -109,11 +101,6 @@
     "success_rate_after_event": "障害後の成功率",
     "max_monthly_cost": "月額コスト上限",
     "require_reach": "到達必須"
-  },
-  "BoardKind": {
-    "preplaced": "初期配置",
-    "draft": "ドリル",
-    "cleared": "クリア時"
   },
   "PuzzleBoard": {
     "noStage": "ステージを選んで保存すると、盤面を編集できます。最初から置いてある部品が入った状態で始まります。",
@@ -164,7 +151,16 @@
     "nextStage": "次のステージへ：{code} {title}",
     "nextStageSaves": "次のステージへ進むときに、この盤面も保存されます。",
     "lastStage": "これが最後のステージです。おつかれさまでした！",
-    "nextStageNative": "次のステージ：{code} {title}。ドリル一覧から始めてください。"
+    "nextStageNative": "次のステージ：{code} {title}。ドリル一覧から始めてください。",
+    "startEmpty": "空の盤面から作り直す",
+    "hintPreplacedIdle": "部品を選んでマスをタップすると置けます。部品を2つ続けてタップすると線でつなげます。",
+    "hintPreplacedNodeSelected": "つなぎ先の部品をタップするか、固定・削除を選んでください。固定した部品はプレイヤーが動かしたり消したりできません。",
+    "usedByStages": "この初期配置を使うステージ: {stages}",
+    "lock": "固定する",
+    "unlock": "固定を外す",
+    "noClearedBoard": "まだクリアしていません。",
+    "eventNoNode": "（部品の名前で指定しない）",
+    "eventUnknownNode": "{node}（初期配置にない名前）"
   },
   "ValidationMessages": {
     "boardLayoutMalformed": "盤面のデータが読み取れません。保存すると、ステージの最初の状態から作り直されます。",
@@ -180,6 +176,11 @@
     "boardRuleEdgeNotAllowed": "{from} から {to} へはつなげません。",
     "boardRuleTooManyOutgoing": "{node} から出せる線は {max} 本までです。",
     "boardRuleCycle": "線がぐるっと一周してしまいます（{from} → {to}）。",
-    "stageEventUnknownNode": "{node} という名前の部品は初期配置にありません。障害の対象は初期配置の部品の名前で指定してください。"
+    "stageEventUnknownNode": "{node} という名前の部品は初期配置にありません。障害の対象は初期配置の部品の名前で指定してください。",
+    "preplacedLayoutMalformed": "初期配置のデータが読み取れません。空の盤面から作り直してください。",
+    "boardBreaksStage": "この初期配置はステージ {stage} の条件（グリッドの大きさ・部品の上限・つなぎ方）に合いません。ステージ {stage} の設定に合わせて直してください。",
+    "boardDropsEventNode": "ステージ {stage} の障害が部品 {node} を対象にしています。この部品は消したり名前を変えたりできません。先にステージの障害を直してください。",
+    "partTypeOnBoard": "この部品の種類は初期配置「{board}」で使われているため削除できません。",
+    "partTypeOnPlayerBoards": "この部品の種類はプレイヤーの盤面（{count} 件）で使われているため削除できません。"
   }
 }

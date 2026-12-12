@@ -23,7 +23,7 @@ vi.mock('@/lib/authz', () => ({
   getSessionUserIdOrThrow: () => getSessionUserIdOrThrow(),
   getModelPermissions: (model: string, userId: string) => getModelPermissions(model, userId),
 }));
-vi.mock('./stage_config', () => ({ loadStageConfig: (...args: unknown[]) => loadStageConfig(...args) }));
+vi.mock('./stage_config', () => ({ loadStageConfig: (...args: unknown[]) => loadStageConfig(...args), loadParts: vi.fn() }));
 
 import { getStageConfig, saveDraftAndOpenStage } from './actions';
 import { AppError } from '@/lib/_errors';
@@ -72,7 +72,7 @@ describe('saveDraftAndOpenStage (server action)', () => {
     vi.clearAllMocks();
     getSessionUserIdOrThrow.mockResolvedValue('user-1');
     getModelPermissions.mockResolvedValue(allow);
-    findUnique.mockResolvedValue({ id: 'draft-1', stage_id: 'stage-1', board_id: 'board-1' });
+    findUnique.mockResolvedValue({ id: 'draft-1', stage_id: 'stage-1' });
     findFirst.mockResolvedValue({ id: 'draft-9' });
     checkedUpdateDrill.mockResolvedValue(undefined);
   });
@@ -82,7 +82,7 @@ describe('saveDraftAndOpenStage (server action)', () => {
     expect(enforceActionRateLimit).toHaveBeenCalledWith('user-1');
     expect(checkedUpdateDrill).toHaveBeenCalledWith(
       'user-1', 'draft-1', 'stage-1', 'NOW',
-      JSON.stringify({ id: 'draft-1', stage_id: 'stage-1', layout: 'BASE', board_id: 'board-1' }),
+      JSON.stringify({ id: 'draft-1', stage_id: 'stage-1', layout: 'BASE' }),
     );
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { creator_id: 'user-1', stage_id: 'stage-2' } }));
   });

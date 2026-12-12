@@ -2,7 +2,9 @@
 // cypress/support/project-tasks.ts, and cypress.config.ts registers what getProjectTasks()
 // returns next to the generated tasks.
 
-import { populateDrillLayoutData, populateDrillLayoutDependencies, readDrillBoard } from './drill_fixtures';
+import {
+  populateBoardLayoutDependencies, populateDrillLayoutData, populateDrillLayoutDependencies, readBoardLayout, readDrillBoard,
+} from './drill_fixtures';
 
 export function getProjectTasks(): Record<string, (...args: any[]) => any> {
   return {
@@ -16,6 +18,13 @@ export function getProjectTasks(): Record<string, (...args: any[]) => any> {
     },
     async 'db:readDrillBoard'(drillId: string) {
       return await readDrillBoard(drillId);
+    },
+    // Data for the pre-placed board specs (cypress/e2e/{,api/}board_layout.cy.ts).
+    async 'db:populateBoardLayoutDependencies'(withEvent?: boolean) {
+      return await populateBoardLayoutDependencies(Boolean(withEvent));
+    },
+    async 'db:readBoardLayout'(boardId: string) {
+      return await readBoardLayout(boardId);
     },
   };
 }

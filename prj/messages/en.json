@@ -1,6 +1,7 @@
 {
   "Fields": {
-    "layout": "Layout"
+    "layout": "Board",
+    "solution": "Board of the clear"
   },
   "PuzzleBoard": {
     "noStage": "Choose a stage and save to edit the board. It starts with the stage's pre-placed parts.",
@@ -51,7 +52,16 @@
     "nextStage": "Next stage: {code} {title}",
     "nextStageSaves": "Moving on saves this board as well.",
     "lastStage": "This is the last stage. Well done!",
-    "nextStageNative": "Next: {code} {title}. Start it from the drills list."
+    "nextStageNative": "Next: {code} {title}. Start it from the drills list.",
+    "startEmpty": "Start over from an empty board",
+    "hintPreplacedIdle": "Pick a part, then tap a cell to place it. Tap two parts one after the other to connect them.",
+    "hintPreplacedNodeSelected": "Tap the part to connect to, or lock or delete it. Players can neither move nor remove a locked part.",
+    "usedByStages": "Stages using this board: {stages}",
+    "lock": "Lock",
+    "unlock": "Unlock",
+    "noClearedBoard": "Not cleared yet.",
+    "eventNoNode": "(not a named part)",
+    "eventUnknownNode": "{node} (not on the pre-placed board)"
   },
   "ValidationMessages": {
     "boardLayoutMalformed": "The board data cannot be read. Saving starts the board over from the stage's starting state.",
@@ -67,6 +77,11 @@
     "boardRuleEdgeNotAllowed": "{from} cannot connect to {to}.",
     "boardRuleTooManyOutgoing": "{node} can have at most {max} outgoing lines.",
     "boardRuleCycle": "The lines would go round in a loop ({from} → {to}).",
-    "stageEventUnknownNode": "There is no part named {node} on the pre-placed board. Name a part of the pre-placed board as the failure target."
+    "stageEventUnknownNode": "There is no part named {node} on the pre-placed board. Name a part of the pre-placed board as the failure target.",
+    "preplacedLayoutMalformed": "The board data cannot be read. Start over from an empty board.",
+    "boardBreaksStage": "This board does not fit stage {stage} (its grid, its part limits or the allowed connections). Change it to fit stage {stage}.",
+    "boardDropsEventNode": "A failure event of stage {stage} targets the part {node}, so it cannot be removed or renamed. Change the stage's events first.",
+    "partTypeOnBoard": "This part type is on the pre-placed board \"{board}\" and cannot be deleted.",
+    "partTypeOnPlayerBoards": "This part type is on players' boards ({count}) and cannot be deleted."
   }
 }

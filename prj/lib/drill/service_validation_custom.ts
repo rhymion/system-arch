@@ -6,7 +6,7 @@
 //
 // A layout for another stage than the draft's, an empty one, or text that is not a layout at all
 // is not checked here: the save hook replaces it with the stage's pre-placed board
-// (lib/puzzle/board_sync.ts).
+// (lib/puzzle/drill_sync.ts).
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
 import { parseLayout } from '@/lib/puzzle/layout';
