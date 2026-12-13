@@ -1,7 +1,7 @@
 {
   "Fields": {
     "layout": "Board",
-    "solution": "Board of the clear"
+    "clearedLayout": "Board of the clear"
   },
   "PuzzleBoard": {
     "noStage": "Choose a stage and save to edit the board. It starts with the stage's pre-placed parts.",
@@ -82,6 +82,12 @@
     "boardBreaksStage": "This board does not fit stage {stage} (its grid, its part limits or the allowed connections). Change it to fit stage {stage}.",
     "boardDropsEventNode": "A failure event of stage {stage} targets the part {node}, so it cannot be removed or renamed. Change the stage's events first.",
     "partTypeOnBoard": "This part type is on the pre-placed board \"{board}\" and cannot be deleted.",
-    "partTypeOnPlayerBoards": "This part type is on players' boards ({count}) and cannot be deleted."
+    "partTypeOnPlayerBoards": "This part type is on players' boards ({count}) and cannot be deleted.",
+    "progressClearIncomplete": "Save a clear with its time, best cost, stage revision and board together.",
+    "progressClearRemoved": "A recorded clear cannot be taken away. Delete the record instead.",
+    "progressClearNotCleared": "This board does not clear the stage.",
+    "progressClearMismatch": "The best cost or the stage revision is not the one the board gives.",
+    "progressClearNotImproved": "Only a board cheaper than the recorded clear can be recorded.",
+    "progressClearTime": "The clear time is the time of the first clear (for a new clear, the time of the save) and cannot be changed."
   }
 }

@@ -1148,7 +1148,11 @@ definitions:
       delete: true
       invalidate: false
       api: true
-      test: true
+      # The record's save check plays a clear through again
+      # (lib/user_stage_progress/service_validation_custom.ts), so the made-up values of the
+      # generated specs are refused. Hand-written: cypress/e2e/api/progress_clear.cy.ts and
+      # cypress/e2e/progress_clear.cy.ts.
+      test: false
       search: false
     # Players see only their own rows through role permissions (grant the player
     # role Creator-scoped access). x-self-only is not used: the generated API spec
@@ -1177,11 +1181,9 @@ definitions:
       cleared_stage_revision:
         minimum: 0
       # The board of the best clear (JSON text), written with the clear by the drill save
-      # (lib/puzzle/progress.ts). Shown as a board (components/user_stage_progress/solution.tsx),
-      # which also keeps it out of the edit form's inputs. One word on purpose: the generated view
-      # passes a custom component src.<camelCase name> (code_generator/generators.py), which only
-      # matches the record's field when the name has no underscore.
-      solution:
+      # (lib/puzzle/progress.ts). Shown as a board (components/user_stage_progress/cleared_layout.tsx),
+      # which also keeps it out of the edit form's inputs.
+      cleared_layout:
         x-custom-component:
           target:
             - upsert

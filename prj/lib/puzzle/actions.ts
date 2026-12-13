@@ -5,7 +5,7 @@
 //
 // - getStageConfig: the stage definition the editor draws and checks against.
 // - getLayoutEditorConfig: what the board editor of a pre-placed board (components/board/layout.tsx)
-//   and the board of a clear record (components/user_stage_progress/solution.tsx) draw with:
+//   and the board of a clear record (components/user_stage_progress/cleared_layout.tsx) draw with:
 //   every part, the grid, and the stages that use the board.
 // - getPreplacedNodeKeys: the part names of a stage's pre-placed board, for its failure events.
 // - getAfterClearInfo: what follows a clear (requirements §4-6, §4-7): the stage's quiz, the

@@ -5,6 +5,7 @@
 import {
   populateBoardLayoutDependencies, populateDrillLayoutData, populateDrillLayoutDependencies, readBoardLayout, readDrillBoard,
 } from './drill_fixtures';
+import { createPlayerApiUser, populateClearStage, populateProgress, readProgress } from './progress_fixtures';
 
 export function getProjectTasks(): Record<string, (...args: any[]) => any> {
   return {
@@ -25,6 +26,19 @@ export function getProjectTasks(): Record<string, (...args: any[]) => any> {
     },
     async 'db:readBoardLayout'(boardId: string) {
       return await readBoardLayout(boardId);
+    },
+    // Data for the clear record specs (cypress/e2e/{,api/}progress_clear.cy.ts). See ./progress_fixtures.ts.
+    async 'db:populateClearStage'() {
+      return await populateClearStage();
+    },
+    async 'db:createPlayerApiUser'(label: string) {
+      return await createPlayerApiUser(label);
+    },
+    async 'db:readProgress'(stageId: string) {
+      return await readProgress(stageId);
+    },
+    async 'db:populateProgress'({ stageId, data }: { stageId: string; data: Record<string, unknown> }) {
+      return await populateProgress(stageId, data);
     },
   };
 }
