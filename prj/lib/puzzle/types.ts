@@ -17,7 +17,7 @@ export type LayoutNode = {
 
 export type LayoutEdge = { from: string; to: string };
 
-/** A board as JSON text: board.layout (stageId null), drill.layout and user_stage_progress.solution (the stage played). */
+/** A board as JSON text: board.layout (stageId null), drill.layout and user_stage_progress.cleared_layout (the stage played). */
 export type Layout = {
   stageId: string | null;
   nodes: LayoutNode[];

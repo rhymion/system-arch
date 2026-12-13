@@ -76,7 +76,7 @@
     "unlockPartType": "解放する部品",
     "layout": "盤面",
     "targetNodeKey": "対象の部品の名前",
-    "solution": "クリア時の盤面"
+    "clearedLayout": "クリア時の盤面"
   },
   "BehaviorKind": {
     "source": "発生源",
@@ -181,6 +181,12 @@
     "boardBreaksStage": "この初期配置はステージ {stage} の条件（グリッドの大きさ・部品の上限・つなぎ方）に合いません。ステージ {stage} の設定に合わせて直してください。",
     "boardDropsEventNode": "ステージ {stage} の障害が部品 {node} を対象にしています。この部品は消したり名前を変えたりできません。先にステージの障害を直してください。",
     "partTypeOnBoard": "この部品の種類は初期配置「{board}」で使われているため削除できません。",
-    "partTypeOnPlayerBoards": "この部品の種類はプレイヤーの盤面（{count} 件）で使われているため削除できません。"
+    "partTypeOnPlayerBoards": "この部品の種類はプレイヤーの盤面（{count} 件）で使われているため削除できません。",
+    "progressClearIncomplete": "クリアの記録は、クリア日時・最安コスト・ステージの版・盤面をそろえて保存してください。",
+    "progressClearRemoved": "記録済みのクリアは取り消せません。取り消すには記録を削除してください。",
+    "progressClearNotCleared": "この盤面ではステージをクリアできません。",
+    "progressClearMismatch": "最安コストまたはステージの版が、盤面から求めた値と一致しません。",
+    "progressClearNotImproved": "記録済みのクリアより安い盤面だけを記録できます。",
+    "progressClearTime": "クリア日時は、初めてクリアした日時（新しいクリアは保存した日時）から変えられません。"
   }
 }

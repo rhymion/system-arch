@@ -903,7 +903,7 @@ model VerificationToken {
 //   generated board service saves it like any other column. A part type a layout uses cannot be
 //   deleted (lib/part_type/service_validation_delete.ts), which the node's FK used to enforce.
 // - Only pre-placed boards are rows of `board`; a drill's board is drill.layout and the board of
-//   a player's best clear is user_stage_progress.solution. BoardKind is dropped with them.
+//   a player's best clear is user_stage_progress.cleared_layout. BoardKind is dropped with them.
 // - The stage_event target CHECK and the "exactly one correct quiz choice" partial unique index
 //   are not expressible here; they are checked in the application (service_validation.ts).
 // - part_type.code and stage(chapter_id, sort_order) are plain indexes, not unique: the generated Cypress
@@ -1191,7 +1191,7 @@ model user_stage_progress {
   cleared_stage_revision Int?
   // The board of the best clear (JSON text, lib/puzzle/types.ts Layout), written with the clear
   // by the drill save (lib/puzzle/progress.ts).
-  solution         String?
+  cleared_layout         String?
   created_at             DateTime  @default(now()) @db.Timestamptz(0)
   updated_at             DateTime  @updatedAt @db.Timestamptz(0)
   creator_id             String

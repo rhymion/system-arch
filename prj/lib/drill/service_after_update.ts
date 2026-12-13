@@ -9,6 +9,7 @@ import { recordDraftClear } from '@/lib/puzzle/progress';
 type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 export async function afterUpdate(tx: Tx, entityId: string): Promise<void> {
-  await syncDraftLayout(tx, entityId);
+  // A drill saved again with its stage's board has had its hooks run on that board already.
+  if (await syncDraftLayout(tx, entityId)) return;
   await recordDraftClear(tx, entityId);
 }

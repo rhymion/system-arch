@@ -1,6 +1,6 @@
 // Pre-delete validation for part_type (write-once stub, kept in prj/).
 //
-// Boards are JSON text (board.layout, drill.layout, user_stage_progress.solution; see
+// Boards are JSON text (board.layout, drill.layout, user_stage_progress.cleared_layout; see
 // lib/puzzle/types.ts Layout), so no foreign key stops the deletion of a part type a board still
 // holds. This does: a board with a part of an unknown type can be neither drawn nor played.
 // serializeLayout (lib/puzzle/layout.ts) writes every part as `"partTypeId":"<id>"`, which is
@@ -19,7 +19,7 @@ export async function validateOnDelete(
   const [board, drill, progress] = await Promise.all([
     tx.board.findFirst({ where: { layout: { contains: needle } }, select: { name: true } }),
     tx.drill.count({ where: { layout: { contains: needle } } }),
-    tx.user_stage_progress.count({ where: { solution: { contains: needle } } }),
+    tx.user_stage_progress.count({ where: { cleared_layout: { contains: needle } } }),
   ]);
   if (board) {
     throw new AppError(

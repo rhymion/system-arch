@@ -7,27 +7,35 @@
 // layout, so unreadable text (sent through the API) is not kept: nothing on the page could
 // repair it.
 //
-// This writes the drill's own row, in the transaction of the save that is writing it: the
-// generated service has no way to store a value other than the one submitted, and its checked
-// entry points open a transaction of their own, so they cannot be called from here.
+// The replacement is a second update of the drill through its checked entry point, in the save's
+// transaction (checkedUpdateDrillInTx, rhymion/app-generator#1502), by the user who saved it. That
+// update runs the drill's hooks again, which find the board in place and record any clear, so the
+// caller does not record it a second time (see the return value).
 
 import type { PrismaClient } from '@/app/generated/prisma/client';
+import { checkedUpdateDrillInTx } from '@/lib/drill/checked';
 import { EMPTY_LAYOUT, parseLayout, serializeLayout } from './layout';
 import { loadStageConfig } from './stage_config';
 import type { Layout } from './types';
 
 export type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
-/** Replace the drill's layout with its stage's pre-placed board when it is not a board for that stage. */
-export async function syncDraftLayout(tx: Tx, draftId: string): Promise<void> {
-  const draft = await tx.drill.findUnique({ where: { id: draftId }, select: { stage_id: true, layout: true } });
-  if (!draft) return;
+/**
+ * Replace the drill's layout with its stage's pre-placed board when it is not a board for that
+ * stage. True when the drill was saved again (its hooks have then already run on the new board).
+ */
+export async function syncDraftLayout(tx: Tx, draftId: string): Promise<boolean> {
+  const draft = await tx.drill.findUnique({
+    where: { id: draftId },
+    select: { stage_id: true, layout: true, updater_id: true },
+  });
+  if (!draft) return false;
   const parsed: Layout = parseLayout(draft.layout) ?? { ...EMPTY_LAYOUT };
-  if (parsed.stageId === draft.stage_id) return;
+  if (parsed.stageId === draft.stage_id) return false;
   const config = await loadStageConfig(tx, draft.stage_id);
-  if (!config) return;
+  if (!config) return false;
   const layoutText = serializeLayout({ ...config.preplaced, stageId: draft.stage_id });
-  if (layoutText !== draft.layout) {
-    await tx.drill.update({ where: { id: draftId }, data: { layout: layoutText } });
-  }
+  if (layoutText === draft.layout) return false;
+  await checkedUpdateDrillInTx(tx, draft.updater_id, draftId, draft.stage_id, layoutText, null);
+  return true;
 }

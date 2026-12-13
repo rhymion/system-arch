@@ -7,10 +7,10 @@
 // What it writes:
 //   - permissions for the puzzle entities: Administrator (everything), an
 //     "編集者" role (parts / chapters / stages / pre-placed boards), a "プレイヤー" role
-//     (read the content and the pre-placed boards, create own drills) and Creator
-//     (read / update / delete the drills a user created, read their own clear records). Clear
-//     records are written only by the drill save (lib/puzzle/progress.ts), so no player may
-//     create or change one through the API;
+//     (read the content and the pre-placed boards, create own drills and clear records) and
+//     Creator (read / update / delete the drills a user created, read / update their own clear
+//     records). A clear is recorded by the drill save (lib/puzzle/progress.ts); the record's save
+//     check plays the board through again, so no path stores a clear that was not made;
 //   - two demo users: editor@example.com and player@example.com (password123);
 //   - the parts of requirements §5 and the 3 chapters / 10 stages of requirements §9, with
 //     pre-placed boards, failure events, goals, unlock cards and quizzes. The content itself
@@ -68,6 +68,7 @@ const FULL: Flags = { create: true, read: true, update: true, delete: true, impo
 const READ: Flags = { create: false, read: true, update: false, delete: false };
 const CREATE_ONLY: Flags = { create: true, read: false, update: false, delete: false };
 const OWN_ROWS: Flags = { create: false, read: true, update: true, delete: true };
+const READ_UPDATE: Flags = { create: false, read: true, update: true, delete: false };
 const NONE: Flags = { create: false, read: false, update: false, delete: false };
 
 async function findOrCreateRole(name: string, description: string, actorId: string) {
@@ -112,18 +113,20 @@ async function seedRoles(actorId: string) {
   for (const entity of CONTENT_ENTITIES) {
     await grant(playerRole.id, entity, READ, actorId);
   }
-  // Players read the pre-placed boards and create their own drills. A clear record is written by
-  // the drill save only (lib/puzzle/progress.ts). The grants an earlier version of this script
-  // gave (board create, record create) are taken back.
+  // Players read the pre-placed boards and create their own drills and clear records. A clear is
+  // recorded by the drill save (lib/puzzle/progress.ts) through the checked entry points, as the
+  // player, so the player needs create here; the record's save check
+  // (lib/user_stage_progress/service_validation_custom.ts) keeps every stored clear genuine. The
+  // board create an earlier version of this script gave is taken back.
   for (const entity of BOARD_ENTITIES) {
     await grant(playerRole.id, entity, READ, actorId);
   }
   await grant(playerRole.id, 'drill', CREATE_ONLY, actorId);
-  await grant(playerRole.id, 'user_stage_progress', NONE, actorId);
-  // Creator: every user reads / updates / deletes the drills they created and reads their own
-  // clear records. Pre-placed boards are the editors'.
+  await grant(playerRole.id, 'user_stage_progress', CREATE_ONLY, actorId);
+  // Creator: every user reads / updates / deletes the drills they created, and reads / updates
+  // their own clear records (a better clear, the card seen). Pre-placed boards are the editors'.
   await grant(creatorRole.id, 'drill', OWN_ROWS, actorId);
-  await grant(creatorRole.id, 'user_stage_progress', READ, actorId);
+  await grant(creatorRole.id, 'user_stage_progress', READ_UPDATE, actorId);
   for (const entity of BOARD_ENTITIES) {
     await grant(creatorRole.id, entity, NONE, actorId);
   }
@@ -205,7 +208,7 @@ async function removeObsoleteParts() {
       const [onBoards, onDrills, onClears] = await Promise.all([
         prisma.board.count({ where: { layout: { contains: needle } } }),
         prisma.drill.count({ where: { layout: { contains: needle } } }),
-        prisma.user_stage_progress.count({ where: { solution: { contains: needle } } }),
+        prisma.user_stage_progress.count({ where: { cleared_layout: { contains: needle } } }),
       ]);
       if (onBoards + onDrills + onClears > 0) continue;
       await prisma.part_type.update({ where: { id }, data: { connectable_to: { set: [] }, connectable_from: { set: [] } } });
@@ -346,7 +349,7 @@ async function seedPlayerRecords(playerId: string, parts: Map<string, string>, s
     cleared_at: now,
     best_cost: DEMO_PARTS.find((p) => p.code === 'webserver')!.monthlyCost,
     cleared_stage_revision: 1,
-    solution: serializeLayout(toLayout(solution.board, stage11Id, partId)),
+    cleared_layout: serializeLayout(toLayout(solution.board, stage11Id, partId)),
     updater_id: playerId,
   };
   await prisma.user_stage_progress.upsert({

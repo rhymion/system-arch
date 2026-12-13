@@ -2,7 +2,7 @@
 
 // A board on its own, without a stage to play: a pre-placed board on its edit form and view page
 // (components/board/layout.tsx), and the board of a player's best clear
-// (components/user_stage_progress/solution.tsx, read-only).
+// (components/user_stage_progress/cleared_layout.tsx, read-only).
 //
 // Editing works like the drill's board (BoardEditor): tap a part in the palette and then a cell
 // to place it, tap two parts to connect them, select a part or a line to delete it. Any part may
