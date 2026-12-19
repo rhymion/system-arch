@@ -31,6 +31,7 @@ import { loadEnvConfig } from '@next/env';
 loadEnvConfig(path.resolve(process.cwd()), process.env.NODE_ENV !== 'production');
 import { PrismaClient } from '@/app/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { createId } from '@paralleldrive/cuid2';
 import { hashPassword } from '../lib/auth/bcrypt-cost';
 import { pinSslModeVerifyFull } from '../lib/db-url';
 import { DEMO_CHAPTERS, DEMO_PARTS, DEMO_STAGES, GRID_COLS, GRID_ROWS, TICKS, toLayout } from '../lib/puzzle/demo_stages';
@@ -137,14 +138,20 @@ async function seedRoles(actorId: string) {
 
 async function upsertDemoUser(email: string, name: string, roleId: string, actorId: string) {
   const password = await hashPassword(DEMO_PASSWORD);
+  // A user row is its own creator: the settings page (x-self-only) shows a user only the row whose
+  // creator_id is theirs. The update repairs demo users an earlier version of this script created
+  // with the admin as their creator.
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  const userId = existing?.id ?? createId();
   return prisma.user.upsert({
     where: { email },
-    update: { name, roles: { connect: { id: roleId } }, updater_id: actorId },
+    update: { name, roles: { connect: { id: roleId } }, creator_id: userId, updater_id: actorId },
     create: {
+      id: userId,
       email,
       name,
       password,
-      creator_id: actorId,
+      creator_id: userId,
       updater_id: actorId,
       roles: { connect: { id: roleId } },
     },
