@@ -1,4 +1,4 @@
-# proj_c — App Template
+# Consumer project
 
 This project is a **thin wrapper** around `app-generator/`.
 Full rules and conventions live in:
@@ -7,15 +7,16 @@ Full rules and conventions live in:
 
 ---
 
-## proj_c-specific rules
+## Consumer-specific rules
 
-### Supported task types (4 only)
+### Supported task types (5 only)
 
 | Task | Slash command |
 |------|--------------|
 | Generate / update schema | `/generate-schema` |
 | Update non-generated code | `/update-code` |
 | Update a UI component | `/update-component` |
+| Update documentation only | `/update-docs` |
 | Investigate / answer questions | `/investigate` |
 
 Tasks outside this scope (`update-generator`, `generate-component`, etc.) are

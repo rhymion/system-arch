@@ -1,6 +1,6 @@
 // Metro config of the Expo app (kept in prj/, copied to mobile/ by prj:sync).
 //
-// The board of user_draft (components/user_draft/custom/fields/Layout.tsx) plays with the Web's
+// The board of drill (components/drill/custom/fields/Layout.tsx) plays with the Web's
 // own pure puzzle modules (../lib/puzzle: layout format, placement rules, simulation) and reads
 // its texts from ../messages, so both apps play the same game. Metro only bundles files under the
 // project root unless told otherwise, so those two folders are added here.

@@ -1,5 +1,5 @@
 // Placement rules of the board (requirements §6 "部品の制限", §8). Pure: the board editor
-// uses them to grey out what cannot be done, and the save path (user_draft
+// uses them to grey out what cannot be done, and the save path (drill
 // service_validation_custom.ts) runs validateLayout() again so the API cannot skip them.
 
 import type { Layout, LayoutNode, PartInfo, StageConfig } from './types';

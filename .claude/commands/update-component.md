@@ -3,13 +3,13 @@ description: Add or update a UI component in proj_c — scoped to prj/components
 argument-hint: <component name or description>
 ---
 
-This is an **update-component** task for proj_c.
+This is an **update-component** task for consumer side.
 
 Refer to `@app-generator/.claude/commands/add-component.md` for the full procedure.
 
 Task: $ARGUMENTS
 
-## proj_c constraints
+## Consumer constraints
 
 - Edit only files under `prj/components/` (or equivalent path under `prj/`).
 - Do **not** touch `app-generator/`.

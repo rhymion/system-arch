@@ -3,7 +3,7 @@ description: Generate or update a schema for app-template — output scoped to p
 argument-hint: <model or schema change description>
 ---
 
-This is a **generate-schema** task for app-template.
+This is a **generate-schema** task for consumer side.
 
 Refer to `@app-generator/.claude/commands/generate-schema.md` for the full procedure.
 
@@ -21,7 +21,7 @@ Task: $ARGUMENTS
 See `app-generator/docs/consumer-commands/generate-schema.md §Scenario &
 Confirmation Protocol` (Scenarios A/B and confirmation rules ①–⑦).
 
-## app-template constraints
+## Consumer constraints
 
 - Schema files **must** be saved to `prj/code_generator/json_schema.yaml`.
 - Schema syntax reference: `app-generator/docs/knowledge/schema-yaml-configuration.md`
