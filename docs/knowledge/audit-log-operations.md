@@ -9,33 +9,59 @@ Steps marked **(Operator)** change a deployed environment. They are performed
 by a person with access to it (the Operator), never by an automated agent, and the migration
 file in this repository does not run itself against any deployed database.
 
-> **Warning: the privilege separation is NOT active until `app_runtime` exists.**
-> When the schema owner lacks CREATEROLE (typical for managed and preview
-> databases), the migration still succeeds but skips creating `app_runtime` and
-> all its grants. In that state the application, if it connects as the schema
-> owner, can still `TRUNCATE` `audit_log` or drop its trigger; only the row
-> trigger (blocking `UPDATE` / `DELETE`) and the digest chain remain. This is
-> not a safe end state for production.
->
-> To activate it later, as a privileged user run `CREATE ROLE app_runtime LOGIN;`
-> and set its password, then as the schema owner re-run Parts 3 and 4 of
-> `prj/prisma/migrations/20261011235500_audit_log_append_only/migration.sql`
-> (idempotent; Part 4 must stay last), then point the app's `DATABASE_URL` at
-> `app_runtime`. Verify with the checks in "Checks after a deployment" below.
+> **Warning: the migration alone does not separate privileges.** It partitions
+> `audit_log` and installs the row trigger. It does not create `app_runtime` and
+> grants nothing. Until the steps in "Roles and connections" are done, the
+> application connects as the schema owner and can still `TRUNCATE` `audit_log`
+> or drop its trigger. This is not a safe end state for production.
 
 ## What this repository contains
 
 | Piece | Where |
 |---|---|
-| Migration: partitioning, row trigger, `app_runtime` role, grants | `prj/prisma/migrations/20261011235500_audit_log_append_only/migration.sql` |
-| Four scheduled tasks | `x-scheduled-tasks` in `prj/code_generator/json_schema.yaml`; handlers in `prj/lib/scheduled-tasks/audit_log_*/` |
+| Migration: partitioning, row trigger, partition function | `prj/prisma/migrations/20261220000000_audit_log_append_only/migration.sql` |
+| Grants for the application role | app-generator `prisma/sql/audit_log_app_role.sql`, applied by hand (see "Roles and connections") |
 | Opt-in that generates the job library and the storage factory | `x-generator.audit-log-storage.enabled` in `prj/code_generator/json_schema.yaml` |
 | Job library and storage factory (generated into `lib/audit-log-ops/`) | app-generator `code_generator/templates/audit_log_jobs.ts.jinja2`, `audit_log_storage_factory.ts.jinja2` |
 | Storage adapters (local directory, GCS retention, S3 Object Lock) | app-generator `lib/audit-log-integrity/storage*.ts` |
-| Tests | `prj/test/flows/audit_log_ops.test.ts` |
+
+**Not in this repository: the four scheduled tasks.** The schema declares no
+`x-scheduled-tasks`, so nothing closes or verifies digests, exports months or
+creates partitions automatically. See "Scheduled tasks" below for what has to be
+done by hand until they are added.
 
 Test databases need nothing extra: `npm run test:e2e:build` and the other test
 scripts already run `db:push` followed by `db:apply-audit-log-sql`.
+
+## Before the migration reaches an existing database
+
+The migration fails on a database whose `audit_log` is not partitioned yet and
+has a row of the current month (one sign-in is enough), with `updated partition
+constraint for default partition "audit_log_default" would be violated by some
+row`. `migrate deploy` then reports `P3018`, and later deploys stop with `P3009`
+(app-generator issue #1538). Both deploy paths run `migrate deploy`:
+`gcp-deploy.sh`, and every Vercel build, including the one a Git push starts.
+
+**(Operator)** So convert every existing database (GCP, Vercel Production, Vercel
+Preview) before this migration is pushed or deployed. Check the state as the
+schema owner:
+
+```sql
+SELECT (SELECT relkind = 'p' FROM pg_class WHERE oid = 'audit_log'::regclass) AS partitioned,
+       (SELECT count(*) FROM pg_trigger
+         WHERE tgrelid = 'audit_log'::regclass AND tgname = 'audit_log_append_only') AS append_only_trigger;
+```
+
+`t` and `1` mean it is converted already. Otherwise, run the conversion script of the project
+docs repository (`app-generator-project-docs`,
+`runbook/audit-log-append-only-existing-db.sql`; the procedure is
+`audit-log-append-only-gcp-setup.md` next to it, in Japanese). It keeps every row
+and also applies the grants, so the role must exist first. A converted database
+takes the migration without any change to its rows.
+
+If the migration has already failed: convert the database, run
+`prisma migrate resolve --rolled-back 20261220000000_audit_log_append_only` as the
+owner, and deploy again.
 
 ## Roles and connections
 
@@ -44,26 +70,38 @@ Two roles are involved.
 - **Schema owner** (the role that already owns the tables). Runs
   `prisma migrate deploy` and the manual retirement procedure below. Nobody
   connects as it day to day.
-- **`app_runtime`**, created by the migration with SQL `CREATE ROLE` (a role
-  created from a hosting console or API can be a member of a superuser-like
-  group that bypasses the trigger). It has SELECT, INSERT, UPDATE and DELETE on
-  every table, except:
-  - `audit_log` and `audit_log_digest` (and every `audit_log` partition):
-    SELECT and INSERT only (partitions: SELECT only, writes go through the
-    parent).
+- **`app_runtime`**, created by hand with SQL `CREATE ROLE` (a role created from
+  a hosting console or API can be a member of a superuser-like group that
+  bypasses the trigger). It has SELECT, INSERT, UPDATE and DELETE on every
+  table, except:
+  - `audit_log` and `audit_log_digest`: SELECT and INSERT only.
   - `_prisma_migrations`: no access.
   - TRUNCATE is not granted on any table.
 
-The migration creates the role without a password, but only when the schema
-owner holds CREATEROLE. Managed databases (including preview databases) often
-do not; there the migration skips the role and every `app_runtime` grant with a
-notice and still succeeds. Create the role with SQL as a privileged user
-(`CREATE ROLE app_runtime LOGIN;`), then re-run the "Part 3" and "Part 4"
-statements of the migration (they are idempotent) as the schema owner, in that
-order.
+Switch the application to `app_runtime` only after it has started once as the
+owner: the search indexes are created at startup and need the table owner
+(app-generator `docs/knowledge/audit-log-append-only.md`, "Switching the
+application to the restricted role", step 7).
 
-1. **(Operator)** Run `prisma migrate deploy` against the deployed database as
-   the schema owner.
+1. **(Operator)** As the schema owner, create the role, then grant. The order
+   matters: the broad grant gives UPDATE and DELETE on `audit_log`, and the last
+   step takes them away. Repeat the last step whenever the broad grant is run
+   again.
+   ```sql
+   CREATE ROLE app_runtime LOGIN;
+   GRANT USAGE ON SCHEMA public TO app_runtime;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime;
+   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_runtime;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO app_runtime;
+   REVOKE ALL ON "_prisma_migrations" FROM app_runtime;
+   ```
+   Then run the conversion script above with `-v app_role=app_runtime`. It can be
+   re-run on a converted database and applies `audit_log_app_role.sql`.
+
+   The default privileges also give `app_runtime` UPDATE and DELETE on each
+   partition created later. The row trigger still rejects both; re-running the
+   script removes the grants.
 2. **(Operator)** Set the role's password. `CREATE ROLE ... LOGIN` sets none, so
    until this step a connection as `app_runtime` fails with `password
    authentication failed`. Use a plaintext `ALTER ROLE`, fed through standard
@@ -88,7 +126,7 @@ order.
 4. **(Operator)** Roles belong to a Neon branch. Repeat steps 1 to 3 for each
    branch that serves an environment (staging and production each need their own
    `app_runtime` and password).
-5. **(Operator)** Record the `app_runtime` URLs so that `scripts/vercel-setup.sh`
+5. **(Operator, Vercel)** Record the `app_runtime` URLs so that `scripts/vercel-setup.sh`
    and `scripts/vercel-env.sh inject` keep them. Put the role's **pooled**
    connection string in `.env.production.local` as `DATABASE_URL_APP_PROD`
    (Production) and `DATABASE_URL_APP_STAGING` (Preview). When one is set, both
@@ -97,22 +135,33 @@ order.
    owner's pooled URL as `DATABASE_URL` and print a warning; set the variable and
    re-run, instead of correcting `DATABASE_URL` by hand in Vercel.
 
-   **Known issue:** once a Neon branch has both the owner and `app_runtime`,
-   `scripts/vercel-setup.sh` stops in Step A with `ERROR: Multiple roles found
-   for the branch, please provide one with the --role-name option: neondb_owner,
-   app_runtime`. It asks `neonctl connection-string` for the owner's URLs
-   without naming a role, which only works when the branch has a single role.
-   Nothing after Step A runs. Having two roles is correct; the fix belongs in
-   app-generator (Issue #1432: the script passes `--role-name` for the owner). Until this
-   repository's app-generator pointer includes that fix, do not re-run
-   `vercel-setup.sh` against branches that have `app_runtime`. To refresh
-   environment variables only, `scripts/vercel-env.sh inject production` and
-   `scripts/vercel-env.sh inject preview` still work, because they read the URLs
-   already saved in `.env.production.local` and do not call `neonctl`.
+   Re-running `vercel-setup.sh` on a branch that has both roles is supported: it
+   asks for the owner's URLs by name (`NEON_OWNER_ROLE`, default `neondb_owner`).
 6. **(Operator)** Limit who holds the owner credential and hosting-console
    access to the database.
 
+On GCP, set `DATABASE_URL` in `app-generator/.env.production.local` to the
+`app_runtime` URL and re-run `gcp-setup.sh`, then `gcp-deploy.sh`.
+
 ## Scheduled tasks
+
+> **None of these tasks is declared in this repository.** This section and the
+> next describe what applies once they are added (`x-scheduled-tasks` in
+> `prj/code_generator/json_schema.yaml` and handlers in
+> `prj/lib/scheduled-tasks/audit_log_*/`; `app-template` has a working set).
+>
+> **(Operator)** Until then, create the monthly partitions by hand, or rows pile
+> up in `audit_log_default` and that month's partition can no longer be created.
+> The migration creates only the current and next month. As the schema owner,
+> this creates the next 12 months and can be repeated at any time:
+>
+> ```sql
+> SELECT audit_log_create_month_partition(m)
+>   FROM generate_series(date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+>                        now() + interval '12 months', interval '1 month') AS m;
+> ```
+>
+> Without the digest tasks, a change made by the schema owner is not detected.
 
 All four run on the application connection (`app_runtime`) through the
 generator's scheduled-task mechanism. Failed or stuck runs appear on the
@@ -127,7 +176,7 @@ scheduled-task admin page (`/scheduled_task_run`) for members of the
 | `audit_log_export_for_retirement` | 03:00 on the 1st (monthly) | Writes the previous month's rows and their SHA-256 to storage. Does not detach or drop anything |
 
 `audit_log_ensure_partitions` calls `audit_log_create_month_partition()`, which
-the migration makes `SECURITY DEFINER` so `app_runtime` can use it without
+the migration defines as `SECURITY DEFINER` so `app_runtime` can use it without
 holding CREATE privilege. A monthly partition must exist before its month
 starts, otherwise rows land in `audit_log_default` and creating that month's
 partition later fails.
@@ -181,9 +230,8 @@ reported `blocked` and the other two still run.
 - The image comes from the Dockerfile that `generate-code` writes only when the
   schema enables `x-cloud` with `provider: gcp`. That setting also switches
   uploads to GCS and stops `vercel.json` cron generation, so it changes the
-  application's own deployment. This repository's schema does not enable it.
-  Whether a Job image can be built without switching the deployed application
-  is not verified.
+  application's own deployment. Whether a Job image can be built without
+  switching the deployed application is not verified.
 
 Then, from the `app-generator/` directory (not run):
 `DRY_RUN=true ./scripts/gcp-task-runner.sh` to print the commands, and
@@ -378,7 +426,9 @@ whoever holds the schema-owner credential. No scheduled task does this.
   fail with "permission denied". When switching `PGUSER` in a shell, switch
   `PGPASSWORD` too: a leftover owner password hides a wrong-password failure
   behind a successful login as the owner.
-- The four tasks show `succeeded` on the scheduled-task admin page after their
+- `audit_log_default` is empty, and the partitions of the current and next month
+  exist.
+- Once the scheduled tasks are added: the four tasks show `succeeded` on the scheduled-task admin page after their
   first scheduled time. A run that fails with `The table public.scheduled_task_run
   does not exist in the current database` means the migrations that created that
   table were not applied to this database.
