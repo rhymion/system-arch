@@ -129,6 +129,27 @@ x-nav-groups:
     order: 300
     icon: People
 
+# Scheduled jobs (app-generator docs/knowledge/scheduled-task-operations.md).
+# audit_log operations (docs/knowledge/audit-log-operations.md). Thin handlers
+# in lib/scheduled-tasks/<task_id>/ call lib/audit-log-ops/jobs.ts, the same
+# library functions scripts/audit-log-digest.ts uses. Exporting a month for
+# retirement only stages the file and its SHA-256; detaching and dropping a
+# partition stays a manual step by the schema owner.
+x-scheduled-tasks:
+  - task_id: audit_log_digest_close
+    handler: closeAuditLogDigestPeriod
+    interval: "0 1 * * *"
+  - task_id: audit_log_digest_verify
+    handler: verifyAuditLogDigest
+    interval: "15 1 * * *"
+    depends_on: [audit_log_digest_close]
+  - task_id: audit_log_ensure_partitions
+    handler: ensureAuditLogPartitions
+    interval: "0 2 * * *"
+  - task_id: audit_log_export_for_retirement
+    handler: exportAuditLogMonthForRetirement
+    interval: "0 3 1 * *"
+
 # Signed-in top page (Issue #1517): the sections it shows, in order. This is also what a
 # schema without `x-home` gets. A record section can narrow its entities (`entities: [...]`)
 # and set the default page size (`limit`, 1-50) and, for `recent` / `my_decisions`, the
